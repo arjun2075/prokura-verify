@@ -21,6 +21,18 @@ jobs:
         with: { python-version: "${{ matrix.python }}" }
       - run: pip install -e '.[test]'
       - run: pytest -q
+  profile-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install -e ./verifier/python
+      - run: npm --prefix verifier/typescript ci
+      - name: assert every profile fixture against both verifiers
+        run: python3 scripts/run-profile-fixtures.py
   examples-typecheck:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: examples/typescript } }
