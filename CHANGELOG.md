@@ -8,7 +8,7 @@
 
 ## 0.2.0 (2026-11-30)
 
-The open verifiers, the Nachweis specification, MCP client configs and `server.json` are 0.2.0. The live MCP server "Prokura Authority" at https://prokura.network/mcp reports the same version. This repository still has no git tag or GitHub release; create those from the notes in this file after they land on `main`.
+The open verifiers, the Nachweis specification, MCP client configs and `server.json` are 0.2.0. The live MCP server "Prokura Authority" at https://prokura.network/mcp reports the same version. Git tag `v0.2.0` points at commit `e8a966e`, and the GitHub release [v0.2.0](https://github.com/prokura-network/prokura-verify/releases/tag/v0.2.0) was published at 2026-11-30T15:28:56Z.
 
 - Nachweis specification published in our own words, with inclusion proofs (`merkle-proof/v1`, `merkle-checkpoint-proof/v1`) and key rotation (`serverKeys`).
 - Ed25519 verification is strict and identical in Python and TypeScript (fixed vector corpus in `fixtures/ed25519-strict-vectors.json`).
