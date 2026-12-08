@@ -147,6 +147,8 @@ over the whole intent object as stored in the record, **including** `agentSignat
 
 `proof.signature = sig` by `server` over `JCS(export without "proof")`, and `proof.verificationMethod` equals `server`. Every top-level field except `proof` is covered, so nothing may be added to a signed export.
 
+Verifiers report that check as `exportProof`. `OK` means the signature verifies and `verificationMethod` is the server key. `FAIL` means a proof is present and does not verify. When the top-level `proof` is missing or null, the result is `exportProof: "ABSENT"` and a warning, and the export verdict is not ok, even if every record check passed: without the proof, `subject`, `credential` and the other top-level fields are not bound. `ABSENT` is not `OK` and not `FAIL`. The record checks still run and are reported on their own. A bare list of records is not an export and has no export proof. This is the export's signature only; it does not verify the credential's own proof (§7).
+
 ## 4. Server keys and rotation
 
 One key signs records, exports, daily roots and checkpoints. We publish it, and every key that signed before it, at:
@@ -233,6 +235,8 @@ To check it:
 | `exportProof`, `serverKey`, `serverKeys` | §3.7, §4 |
 | roots and checkpoints | §6 |
 | inclusion proofs | §5 |
+
+A missing or null top-level export proof is `exportProof: "ABSENT"` and the export is not ok (§3.7). Record checks still run.
 
 They do not:
 

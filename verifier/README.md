@@ -23,7 +23,7 @@ As a library:
 
 ```python
 from prokura_verify import verify_nachweis, verify_proof
-report = verify_nachweis(doc, server_key="did:key:z6Mk…")   # report["ok"], report["records"]
+report = verify_nachweis(doc, server_key="did:key:z6Mk…")   # report["ok"], report["records"], report["exportProof"]
 proof = verify_proof(proof_doc, server_key="did:key:z6Mk…", record_hash=record["hash"])
 ```
 
@@ -32,6 +32,8 @@ import { verifyNachweis, verifyProof } from "@prokura/verify";
 const report = verifyNachweis(doc, { serverKey: "did:key:z6Mk…" });
 const proof = verifyProof(proofDoc, { serverKey: ["did:key:z6Mk…"], recordHash: record.hash });
 ```
+
+An export with no top-level `proof` (missing or null) has `exportProof` `"ABSENT"`, a warning, and `ok` false even when every record passed. A proof that is present is still `"OK"` or `"FAIL"`. A bare list of records has no `exportProof`. The check is that signature only.
 
 To resolve a VAR/1 `receipt_id` (`profile: "nachweis/v1"`) against an export, see §8 of the format document:
 
