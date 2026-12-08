@@ -76,12 +76,116 @@ def test_tampered_export_and_root():
     assert not verify_root(root, SERVER)["ok"]
 
 
+# Same sentence both verifiers append. Pinned here so a wording drift fails the suite.
+_ABSENT = (
+    "export has no top-level proof: subject, credential and the other top-level fields "
+    "are not bound by a signature (§3.7)"
+)
+
+
+def _records_intact(report):
+    assert report["records"]
+    for rec in report["records"]:
+        assert rec["hash"] == "OK" and rec["signature"] == "OK"
+
+
+def test_export_without_top_level_proof_is_absent():
+    """A deleted or null export proof is ABSENT, and ok is false even when records pass.
+
+    A present proof stays OK or FAIL. Tampering subject or the credential's issuance
+    time, which the export proof is what binds, does not change the record checks.
+    """
+    deleted = fx("nachweis-demo-allow.json")
+    del deleted["proof"]
+    r = verify_nachweis(deleted, SERVER)
+    assert r["exportProof"] == "ABSENT"
+    assert r["warnings"] == [_ABSENT]
+    assert r["ok"] is False
+    _records_intact(r)
+    # The credential's own proof is not the export proof, and is not verified here.
+    assert deleted["credential"]["proof"]["type"] == "DataIntegrityProof"
+
+    null_proof = fx("nachweis-demo-allow.json")
+    null_proof["proof"] = None
+    r = verify_nachweis(null_proof, SERVER)
+    assert r["exportProof"] == "ABSENT" and r["warnings"] == [_ABSENT] and r["ok"] is False
+    _records_intact(r)
+
+    subject = fx("nachweis-demo-allow.json")
+    del subject["proof"]
+    subject["subject"] = "tampered-subject"
+    r = verify_nachweis(subject, SERVER)
+    assert r["exportProof"] == "ABSENT" and r["ok"] is False
+    _records_intact(r)
+
+    issued = fx("nachweis-demo-allow.json")
+    del issued["proof"]
+    issued["credential"]["validFrom"] = "1999-01-01T00:00:00.000Z"
+    issued["credential"]["issuanceDate"] = "1999-01-01T00:00:00.000Z"
+    r = verify_nachweis(issued, SERVER)
+    assert r["exportProof"] == "ABSENT" and r["ok"] is False
+    _records_intact(r)
+
+    # Record checks still run when the proof is gone.
+    edited = fx("nachweis-demo-allow.json")
+    del edited["proof"]
+    edited["records"][1]["amount"] = "1200.00"
+    r = verify_nachweis(edited, SERVER)
+    assert r["exportProof"] == "ABSENT" and r["ok"] is False
+    assert r["records"][1]["hash"] == "FAIL"
+
+    # A proof that is present is unchanged: valid, invalid, or an empty object.
+    ok = verify_nachweis(fx("nachweis-demo-allow.json"), SERVER)
+    assert ok["ok"] is True and ok["exportProof"] == "OK" and _ABSENT not in ok["warnings"]
+    bad = fx("nachweis-demo-allow.json")
+    bad["subject"] = "x"
+    failed = verify_nachweis(bad, SERVER)
+    assert failed["exportProof"] == "FAIL" and failed["ok"] is False and _ABSENT not in failed["warnings"]
+    empty = fx("nachweis-demo-allow.json")
+    empty["proof"] = {}
+    empty_r = verify_nachweis(empty, SERVER)
+    assert empty_r["exportProof"] == "FAIL" and _ABSENT not in empty_r["warnings"]
+    # A non-object proof value is not "no proof"; that path is unchanged (no exportProof).
+    weird = fx("nachweis-demo-allow.json")
+    weird["proof"] = "not-an-object"
+    weird_r = verify_nachweis(weird, SERVER)
+    assert "exportProof" not in weird_r and _ABSENT not in weird_r["warnings"]
+
+    unpinned = fx("nachweis-demo-allow.json")
+    del unpinned["proof"]
+    r = verify_nachweis(unpinned)
+    assert r["exportProof"] == "ABSENT" and r["ok"] is False
+    assert len(r["warnings"]) == 2 and r["warnings"][1] == _ABSENT
+    assert "self-asserted" in r["warnings"][0]
+
+    case = json.loads((FIX / "profiles" / "proof-absent.json").read_text(encoding="utf-8"))
+    assert "proof" not in case["export"]
+    assert case["export"]["credential"]["proof"]["type"] == "DataIntegrityProof"
+    got = verify_nachweis(case["export"], case["verify"]["serverKey"])
+    assert got["exportProof"] == "ABSENT" and got["ok"] is False
+    assert {"ok": got["ok"], "exportProof": got["exportProof"], "warnings": got["warnings"]} == case["verify"]["expect"]
+
+
+def test_bare_record_list_has_no_export_proof():
+    records = fx("nachweis-demo-allow.json")["records"]
+    r = verify_nachweis(records, SERVER)
+    assert "exportProof" not in r
+    assert r["warnings"] == []
+    assert r["ok"] is True
+    _records_intact(r)
+
+
 def test_synthetic_chain_v1_and_genesis():
     d = fx("synthetic-chain.json")
     r = verify_nachweis(d, d["server"])
-    assert r["ok"], json.dumps(r, indent=2)
+    # This fixture is a record chain: the generator writes no export proof (it also
+    # carries a note). The records verify; the export verdict is ABSENT.
+    assert r["exportProof"] == "ABSENT" and r["ok"] is False
+    assert _ABSENT in r["warnings"]
     assert r["records"][0]["link"] == "OK (genesis)"
     assert r["records"][1]["mandateLink"] == "OK (genesis)"
+    for rec in r["records"]:
+        assert rec["hash"] == "OK" and rec["signature"] == "OK"
 
 
 def test_jcs_vectors_match_typescript():

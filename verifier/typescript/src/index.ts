@@ -185,6 +185,9 @@ const pinnedSet = (p: PinnedKeys) =>
   p === undefined || (Array.isArray(p) && p.length === 0) ? undefined : new Set([p].flat().map(bareDid));
 const SELF_ASSERTED =
   "server key taken from the file itself (self-asserted). Pin it with --server-key: the 'evidence' key from GET https://api.prokura.network/v1/public/keys, or the 'server' of a signed daily root";
+/** Missing or null top-level proof. Not used for a proof that is present (that stays OK or FAIL). */
+const EXPORT_PROOF_ABSENT =
+  "export has no top-level proof: subject, credential and the other top-level fields are not bound by a signature (§3.7)";
 
 /** §4: the key that signed a record: the serverKeys window that contains its createdAt, else `server`. */
 export function serverKeyAt(keys: unknown, createdAt: unknown, fallback: string): string {
@@ -205,6 +208,7 @@ export interface RecordResult { id: unknown; kind: unknown; decision: unknown; [
 export interface Report {
   ok: boolean;
   records: RecordResult[];
+  /** "OK", a "FAIL…" reason, or "ABSENT" when an export's top-level proof is missing or null. */
   exportProof?: string;
   /** Set only on failure: the export's server key is not among the pinned keys. */
   serverKey?: string;
@@ -217,6 +221,8 @@ const isFail = (v: unknown) => typeof v === "string" && v.startsWith("FAIL");
 
 export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } = {}): Report {
   const warnings: string[] = [];
+  // A bare list is not an export: it has no proof slot. Only a JSON object can be ABSENT.
+  const isExport = !!input && typeof input === "object" && !Array.isArray(input);
   const doc = (Array.isArray(input) ? {} : (input ?? {})) as Record<string, any>;
   const records = (Array.isArray(input) ? input : doc.records) as NachweisRecord[] | undefined;
   if (!Array.isArray(records) || records.length === 0) throw new Error("no records found");
@@ -290,6 +296,8 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
     results.push(res);
   });
 
+  // §3.7: a present proof object is OK or FAIL, exactly as before. Missing or null
+  // is ABSENT, and that fails the verdict: the binding is not there to check.
   if (doc.proof && typeof doc.proof === "object" && typeof doc.server === "string") {
     const { proof, ...body } = doc;
     const pub = keyBytes(bareDid(doc.server));
@@ -297,6 +305,10 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
     const byServer = typeof proof.verificationMethod !== "string" || bareDid(proof.verificationMethod) === bareDid(doc.server);
     report.exportProof = ok && byServer ? "OK" : byServer ? "FAIL" : "FAIL (proof.verificationMethod is not the server key)";
     if (!ok || !byServer) failures++;
+  } else if (isExport && (doc.proof === undefined || doc.proof === null)) {
+    report.exportProof = "ABSENT";
+    warnings.push(EXPORT_PROOF_ABSENT);
+    failures++;
   }
   report.ok = failures === 0;
   return report;

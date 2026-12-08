@@ -346,6 +346,11 @@ _SELF_ASSERTED = (
     "server key taken from the file itself (self-asserted). Pin it with --server-key: the 'evidence' key "
     "from GET https://api.prokura.network/v1/public/keys, or the 'server' of a signed daily root"
 )
+# Missing or null top-level proof. Not used for a proof that is present (that stays OK or FAIL).
+_EXPORT_PROOF_ABSENT = (
+    "export has no top-level proof: subject, credential and the other top-level fields "
+    "are not bound by a signature (§3.7)"
+)
 
 
 def _bare(did: str) -> str:
@@ -395,8 +400,17 @@ def _key_bytes(did: str) -> Optional[bytes]:
 def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
     """Verify a Nachweis export ({"format": "nachweis/v1", "records": [...], ...})
     or a bare list of records. `server_key` is one did:key or a list (the published
-    key ring). Returns a report; report["ok"] is the verdict."""
+    key ring). Returns a report; report["ok"] is the verdict.
+
+    An export whose top-level proof is missing or null reports exportProof "ABSENT"
+    and a warning, and ok is false even when every record check passed: subject,
+    credential and the other top-level fields are not bound. A proof that is present
+    is unchanged ("OK" or "FAIL"). A bare list of records is not an export and has
+    no exportProof.
+    """
     warnings: List[str] = []
+    # A bare list is not an export: it has no proof slot. Only a JSON object can be ABSENT.
+    is_export = isinstance(doc, dict)
     if isinstance(doc, list):
         records, doc = doc, {}
     else:
@@ -499,7 +513,9 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
 
     report["records"] = results
 
-    # §3.7: export proof = Ed25519 by `server` over JCS(document without "proof")
+    # §3.7: export proof = Ed25519 by `server` over JCS(document without "proof").
+    # A present proof object is OK or FAIL, exactly as before. Missing or null is
+    # ABSENT, and that fails the verdict: the binding is not there to check.
     proof = doc.get("proof") if doc else None
     if isinstance(proof, dict) and isinstance(doc.get("server"), str):
         body = {k: v for k, v in doc.items() if k != "proof"}
@@ -512,6 +528,10 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
         else:
             report["exportProof"] = "FAIL" if by_server else "FAIL (proof.verificationMethod is not the server key)"
             failures += 1
+    elif is_export and proof is None:
+        report["exportProof"] = "ABSENT"
+        warnings.append(_EXPORT_PROOF_ABSENT)
+        failures += 1
 
     report["warnings"] = warnings
     report["ok"] = failures == 0

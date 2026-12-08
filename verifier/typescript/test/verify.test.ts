@@ -74,18 +74,137 @@ test("tampered export body fails the export proof", () => {
   assert.equal(verifyNachweis(d, { serverKey: SERVER }).exportProof, "FAIL");
 });
 
+// Same sentence both verifiers append. Pinned here so a wording drift fails the suite.
+const ABSENT =
+  "export has no top-level proof: subject, credential and the other top-level fields are not bound by a signature (§3.7)";
+
+function recordsIntact(report: { records: Array<Record<string, unknown>> }) {
+  assert.ok(report.records.length > 0);
+  for (const rec of report.records) {
+    assert.equal(rec.hash, "OK");
+    assert.equal(rec.signature, "OK");
+  }
+}
+
+test("export with no top-level proof is ABSENT and not verified", () => {
+  const deleted = fx("nachweis-demo-allow.json");
+  delete deleted.proof;
+  const r = verifyNachweis(deleted, { serverKey: SERVER });
+  assert.equal(r.exportProof, "ABSENT");
+  assert.deepEqual(r.warnings, [ABSENT]);
+  assert.equal(r.ok, false);
+  recordsIntact(r);
+  // The credential's own proof is not the export proof, and is not verified here.
+  assert.equal(deleted.credential.proof.type, "DataIntegrityProof");
+
+  const nullProof = fx("nachweis-demo-allow.json");
+  nullProof.proof = null;
+  const n = verifyNachweis(nullProof, { serverKey: SERVER });
+  assert.equal(n.exportProof, "ABSENT");
+  assert.deepEqual(n.warnings, [ABSENT]);
+  assert.equal(n.ok, false);
+  recordsIntact(n);
+
+  const subject = fx("nachweis-demo-allow.json");
+  delete subject.proof;
+  subject.subject = "tampered-subject";
+  const s = verifyNachweis(subject, { serverKey: SERVER });
+  assert.equal(s.exportProof, "ABSENT");
+  assert.equal(s.ok, false);
+  recordsIntact(s);
+
+  const issued = fx("nachweis-demo-allow.json");
+  delete issued.proof;
+  issued.credential.validFrom = "1999-01-01T00:00:00.000Z";
+  issued.credential.issuanceDate = "1999-01-01T00:00:00.000Z";
+  const i = verifyNachweis(issued, { serverKey: SERVER });
+  assert.equal(i.exportProof, "ABSENT");
+  assert.equal(i.ok, false);
+  recordsIntact(i);
+
+  // Record checks still run when the proof is gone.
+  const edited = fx("nachweis-demo-allow.json");
+  delete edited.proof;
+  edited.records[1].amount = "1200.00";
+  const e = verifyNachweis(edited, { serverKey: SERVER });
+  assert.equal(e.exportProof, "ABSENT");
+  assert.equal(e.ok, false);
+  assert.equal(e.records[1].hash, "FAIL");
+
+  // A proof that is present is unchanged: valid, invalid, or an empty object.
+  const ok = verifyNachweis(fx("nachweis-demo-allow.json"), { serverKey: SERVER });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.exportProof, "OK");
+  assert.equal(ok.warnings.includes(ABSENT), false);
+  const bad = fx("nachweis-demo-allow.json");
+  bad.subject = "x";
+  const failed = verifyNachweis(bad, { serverKey: SERVER });
+  assert.equal(failed.exportProof, "FAIL");
+  assert.equal(failed.ok, false);
+  assert.equal(failed.warnings.includes(ABSENT), false);
+  const empty = fx("nachweis-demo-allow.json");
+  empty.proof = {};
+  const emptyR = verifyNachweis(empty, { serverKey: SERVER });
+  assert.equal(emptyR.exportProof, "FAIL");
+  assert.equal(emptyR.warnings.includes(ABSENT), false);
+  // A non-object proof value is not "no proof"; that path is unchanged (no exportProof).
+  const weird = fx("nachweis-demo-allow.json");
+  weird.proof = "not-an-object";
+  const weirdR = verifyNachweis(weird, { serverKey: SERVER });
+  assert.equal(weirdR.exportProof, undefined);
+  assert.equal(weirdR.warnings.includes(ABSENT), false);
+
+  const unpinned = fx("nachweis-demo-allow.json");
+  delete unpinned.proof;
+  const u = verifyNachweis(unpinned);
+  assert.equal(u.exportProof, "ABSENT");
+  assert.equal(u.ok, false);
+  assert.equal(u.warnings.length, 2);
+  assert.equal(u.warnings[1], ABSENT);
+  assert.match(u.warnings[0], /self-asserted/);
+
+  const casePath = new URL("../../../fixtures/profiles/proof-absent.json", import.meta.url);
+  const profile = JSON.parse(readFileSync(casePath, "utf8"));
+  assert.equal(profile.export.proof, undefined);
+  assert.equal(profile.export.credential.proof.type, "DataIntegrityProof");
+  const got = verifyNachweis(profile.export, { serverKey: profile.verify.serverKey });
+  assert.equal(got.exportProof, "ABSENT");
+  assert.equal(got.ok, false);
+  assert.deepEqual(
+    { ok: got.ok, exportProof: got.exportProof, warnings: got.warnings },
+    profile.verify.expect,
+  );
+});
+
+test("a bare list of records has no export proof", () => {
+  const records = fx("nachweis-demo-allow.json").records;
+  const r = verifyNachweis(records, { serverKey: SERVER });
+  assert.equal(r.exportProof, undefined);
+  assert.deepEqual(r.warnings, []);
+  assert.equal(r.ok, true);
+  recordsIntact(r);
+});
+
 test("tampered root fails", () => {
   const d = fx("root-2026-11-25.json");
   d.treeSize = 1;
   assert.equal(verifyRoot(d, { serverKey: SERVER }).ok, false);
 });
 
-test("synthetic chain (v1 + v2 from genesis) verifies", () => {
+test("synthetic chain (v1 + v2 from genesis) verifies the records; the export proof is absent", () => {
   const d = fx("synthetic-chain.json");
   const r = verifyNachweis(d, { serverKey: d.server });
-  assert.equal(r.ok, true, JSON.stringify(r, null, 2));
+  // This fixture is a record chain: the generator writes no export proof (it also
+  // carries a note). The records verify; the export verdict is ABSENT.
+  assert.equal(r.exportProof, "ABSENT");
+  assert.equal(r.ok, false);
+  assert.equal(r.warnings.includes(ABSENT), true);
   assert.equal(r.records[0].link, "OK (genesis)");
   assert.equal(r.records[1].mandateLink, "OK (genesis)");
+  for (const rec of r.records) {
+    assert.equal(rec.hash, "OK");
+    assert.equal(rec.signature, "OK");
+  }
 });
 
 test("RFC 8785 vectors", () => {
