@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import { verifyAny } from "./index.js";
+import { verdictLine, verifyAny } from "./index.js";
 
 const USAGE = "usage: prokura-verify FILE [--server-key did:key:z6Mk...[,did:key:...]] [--record-hash HEX] [--json]";
 const args = process.argv.slice(2);
@@ -42,6 +42,6 @@ else {
   } else if (report.kind === "proof") {
     console.log(`proof ${report.format} record=${report.recordId} leaf=${report.leafIndex}/${report.treeSize} signature=${report.signature} inclusion=${report.inclusion}${report.record ? ` record=${report.record}` : ""}`);
   } else console.log(`${report.format ?? "root"} ${report.id ?? report.date} treeSize=${report.treeSize} signature=${report.signature}`);
-  console.log(report.ok ? "VERIFIED" : "NOT VERIFIED");
+  console.log(verdictLine(report));
 }
 process.exit(report.ok ? 0 : 1);

@@ -17,7 +17,7 @@ Two independent implementations of [`../docs/nachweis-format.md`](../docs/nachwe
 
 Neither package is published on PyPI or npm yet.
 
-`--server-key` pins our key; after a key rotation, pass the whole ring comma-separated. Get the keys from `GET https://api.prokura.network/v1/public/keys`. Exit codes: `0` verified, `1` not verified, `2` usage or read error.
+`--server-key` pins our key; after a key rotation, pass the whole ring comma-separated. Get the keys from `GET https://api.prokura.network/v1/public/keys`. Exit codes: `0` verified, including a session export whose only unchecked global links are gaps (`VERIFIED (session chain; …)`), `1` not verified, `2` usage or read error. A gap means the record's `prevHash` names a record this file does not contain and the mandate link in the file is intact. It proves the records and the mandate chain in the file, not that the global chain has no other records. The JSON fields are `verdict` and `globalLinksNotCheckable`.
 
 As a library:
 

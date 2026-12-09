@@ -1,8 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
-  canonicalize, ed25519Ok, recordHash, verifyNachweis, verifyRoot, verifyProof, verifyAny, merkleLeaf, merkleNode,
+  GENESIS, canonicalize, ed25519Ok, intentHash, recordHash, verdictLine, verifyNachweis, verifyRoot, verifyProof, verifyAny, merkleLeaf, merkleNode,
   merkleRoot, inclusionProof, verifyInclusion, recordLeaf, serverKeyAt,
 } from "../src/index.js";
 
@@ -16,10 +22,13 @@ for (const f of REAL) {
     const r = verifyNachweis(fx(f), { serverKey: SERVER });
     assert.equal(r.ok, true, JSON.stringify(r, null, 2));
     assert.equal(r.exportProof, "OK");
+    assert.equal(r.verdict, "verified");
+    assert.equal(r.globalLinksNotCheckable, 0);
     for (const rec of r.records) {
       assert.equal(rec.hash, "OK");
       assert.equal(rec.signature, "OK");
       assert.match(String(rec.mandateLink), /^OK/);
+      assert.equal(String(rec.link).startsWith("GAP"), false);
     }
   });
 }
@@ -435,4 +444,175 @@ test("tampered parent-revocation deny breaks the hash, not the child's validity 
   const r = verifyNachweis(d, { serverKey: d.server });
   assert.equal(r.records[2].hash, "FAIL");
   assert.equal(r.ok, false);
+});
+
+// Two mandates interleaved on the global chain, then one mandate exported alone.
+// A1, B1, A2, B2, A3. Session A is A1, A2, A3. A2 and A3 point at B, which is absent.
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const b58 = (b: Uint8Array) => {
+  let n = BigInt("0x" + Buffer.from(b).toString("hex"));
+  let s = "";
+  while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; }
+  let pad = 0;
+  for (const byte of b) { if (byte === 0) pad++; else break; }
+  return "1".repeat(pad) + s;
+};
+const b64urlPadded = (b: Uint8Array) => {
+  const s = Buffer.from(b).toString("base64url");
+  return s + "=".repeat((4 - (s.length % 4)) % 4);
+};
+function throwawayKey(): { privateKey: KeyObject; did: string } {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const raw = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url");
+  return { privateKey, did: "did:key:z" + b58(Buffer.concat([Buffer.from([0xed, 0x01]), raw])) };
+}
+const signHash = (hashHex: string, key: KeyObject) => b64urlPadded(sign(null, Buffer.from(hashHex, "hex"), key));
+const signJcs = (value: unknown, key: KeyObject) => b64urlPadded(sign(null, Buffer.from(canonicalize(value)), key));
+
+function interleavedRecords(key: KeyObject) {
+  const intent = { amount: "1.00", currency: "EUR", payee: { type: "domain", value: "example.org" }, purpose: "software", rail: "mollie" };
+  const ih = intentHash(intent);
+  const plan: [string, number, string][] = [["A", 1, "A1"], ["B", 1, "B1"], ["A", 2, "A2"], ["B", 2, "B2"], ["A", 3, "A3"]];
+  const records: any[] = [];
+  let prev = GENESIS;
+  const mprev: Record<string, string> = { A: GENESIS, B: GENESIS };
+  plan.forEach(([mandate, seq, id], i) => {
+    const r: any = {
+      id, kind: "pay", refId: null, mandateId: mandate, agentId: null,
+      principalId: "did:web:example.org", intent, intentHash: ih,
+      decision: "allow", reasons: ["OK"], stepUp: null,
+      gateState: { now: `2026-12-09T10:00:0${i}.000Z` },
+      rail: "mollie", railRef: null, railStatus: null,
+      amount: "1.00", currency: "EUR", payee: intent.payee,
+      createdAt: `2026-12-09T10:00:0${i}.500Z`,
+      prevHash: prev, v: 2, mandateSeq: seq, mandatePrevHash: mprev[mandate],
+      agentName: "synthetic",
+    };
+    r.hash = recordHash(r);
+    r.signature = signHash(r.hash, key);
+    prev = r.hash;
+    mprev[mandate] = r.hash;
+    records.push(r);
+  });
+  return records;
+}
+
+function signedExport(records: unknown[], key: KeyObject, did: string) {
+  const doc: any = {
+    format: "nachweis/v1", exportedAt: "2026-12-09T10:05:00.000Z", subject: "session", records, server: did,
+  };
+  doc.proof = { type: "Ed25519Canonical", verificationMethod: did, signature: signJcs(doc, key) };
+  return doc;
+}
+
+function sessionAExport() {
+  const { privateKey, did } = throwawayKey();
+  const records = interleavedRecords(privateKey);
+  return { doc: signedExport(records.filter((r) => r.mandateId === "A"), privateKey, did), privateKey, did };
+}
+
+function resign(doc: any, key: KeyObject, index: number) {
+  const rec = doc.records[index];
+  rec.hash = recordHash(rec);
+  rec.signature = signHash(rec.hash, key);
+  const { proof, ...body } = doc;
+  doc.proof.signature = signJcs(body, key);
+}
+
+function runCli(file: string, did: string, json = false) {
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+  const args = ["--import", "tsx", cli, file, "--server-key", did];
+  if (json) args.push("--json");
+  return spawnSync(process.execPath, args, { encoding: "utf8" });
+}
+
+test("interleaved session export is qualified verified", () => {
+  const { doc, did } = sessionAExport();
+  const r = verifyNachweis(doc, { serverKey: did });
+  assert.equal(r.ok, true);
+  assert.equal(r.exportProof, "OK");
+  assert.equal(r.verdict, "verified_session");
+  assert.equal(r.globalLinksNotCheckable, 2);
+  assert.equal(r.records[0].link, "OK (genesis)");
+  assert.match(String(r.records[1].link), /^GAP/);
+  assert.match(String(r.records[2].link), /^GAP/);
+  for (const rec of r.records) {
+    assert.equal(rec.hash, "OK");
+    assert.equal(rec.signature, "OK");
+    assert.match(String(rec.mandateLink), /^OK/);
+    assert.equal(rec.intentHash, "OK");
+  }
+  assert.equal(verdictLine(r), "VERIFIED (session chain; 2 global links not checkable in this export)");
+  assert.equal(verdictLine({ ok: true, verdict: "verified_session", globalLinksNotCheckable: 1 }), "VERIFIED (session chain; 1 global link not checkable in this export)");
+  const dir = mkdtempSync(join(tmpdir(), "nachweis-"));
+  const path = join(dir, "session-a.json");
+  writeFileSync(path, JSON.stringify(doc));
+  const text = runCli(path, did);
+  assert.equal(text.status, 0, text.stderr);
+  assert.equal(text.stdout.trim().split("\n").at(-1), "VERIFIED (session chain; 2 global links not checkable in this export)");
+  assert.match(text.stdout, /link=GAP/);
+  const jsonOut = runCli(path, did, true);
+  assert.equal(jsonOut.status, 0, jsonOut.stderr);
+  const report = JSON.parse(jsonOut.stdout);
+  assert.equal(report.verdict, "verified_session");
+  assert.equal(report.globalLinksNotCheckable, 2);
+  assert.equal(report.ok, true);
+});
+
+test("tampered record in a gapped export fails", () => {
+  const { doc, did } = sessionAExport();
+  doc.records[1].amount = "9.99";
+  const r = verifyNachweis(doc, { serverKey: did });
+  assert.equal(r.ok, false);
+  assert.equal(r.verdict, "not_verified");
+  assert.equal(r.records[1].hash, "FAIL");
+});
+
+test("broken mandate link in a gapped export fails", () => {
+  const { doc, privateKey, did } = sessionAExport();
+  doc.records[2].mandatePrevHash = "f".repeat(64);
+  resign(doc, privateKey, 2);
+  const r = verifyNachweis(doc, { serverKey: did });
+  assert.equal(r.records[2].hash, "OK");
+  assert.equal(r.records[2].signature, "OK");
+  assert.equal(r.records[2].mandateLink, "FAIL");
+  assert.equal(r.records[2].link, "FAIL");
+  assert.equal(r.exportProof, "OK");
+  assert.equal(r.ok, false);
+  assert.equal(r.verdict, "not_verified");
+});
+
+test("prevHash that names a record in the export but not the predecessor fails", () => {
+  const { doc, privateKey, did } = sessionAExport();
+  doc.records[2].prevHash = doc.records[0].hash;
+  resign(doc, privateKey, 2);
+  const r = verifyNachweis(doc, { serverKey: did });
+  assert.equal(r.records[2].hash, "OK");
+  assert.equal(r.records[2].signature, "OK");
+  assert.match(String(r.records[2].mandateLink), /^OK/);
+  assert.equal(r.records[2].link, "FAIL");
+  assert.equal(r.ok, false);
+  assert.equal(r.verdict, "not_verified");
+});
+
+test("contiguous export of both interleaved sessions stays verified", () => {
+  const { privateKey, did } = throwawayKey();
+  const doc = signedExport(interleavedRecords(privateKey), privateKey, did);
+  const r = verifyNachweis(doc, { serverKey: did });
+  assert.equal(r.ok, true);
+  assert.equal(r.verdict, "verified");
+  assert.equal(r.globalLinksNotCheckable, 0);
+  assert.equal(r.records[0].link, "OK (genesis)");
+  for (const rec of r.records.slice(1)) {
+    assert.equal(rec.link, "OK");
+    assert.match(String(rec.mandateLink), /^OK/);
+  }
+  assert.equal(verdictLine(r), "VERIFIED");
+  const dir = mkdtempSync(join(tmpdir(), "nachweis-"));
+  const path = join(dir, "full.json");
+  writeFileSync(path, JSON.stringify(doc));
+  const text = runCli(path, did);
+  assert.equal(text.status, 0, text.stderr);
+  assert.equal(text.stdout.trim().split("\n").at(-1), "VERIFIED");
 });

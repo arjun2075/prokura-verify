@@ -8,10 +8,10 @@ import pytest
 import re
 
 from prokura_verify import (
-    canonicalize, ed25519_ok, inclusion_proof, merkle_leaf, merkle_node, merkle_root, record_hash, record_leaf,
-    server_key_at, verify_any, verify_inclusion, verify_nachweis, verify_proof, verify_root,
+    GENESIS, canonicalize, ed25519_ok, inclusion_proof, intent_hash, merkle_leaf, merkle_node, merkle_root,
+    record_hash, record_leaf, server_key_at, verify_any, verify_inclusion, verify_nachweis, verify_proof, verify_root,
 )
-from prokura_verify.__main__ import main
+from prokura_verify.__main__ import main, verdict_line
 
 FIX = pathlib.Path(__file__).resolve().parents[3] / "fixtures"
 # Our evidence server key, as published at GET https://api.prokura.network/v1/public/keys and in every signed daily root.
@@ -28,9 +28,11 @@ def test_real_demo_nachweis_verifies(name):
     r = verify_nachweis(fx(name), SERVER)
     assert r["ok"], json.dumps(r, indent=2)
     assert r["exportProof"] == "OK"
+    assert r["verdict"] == "verified" and r["globalLinksNotCheckable"] == 0
     for rec in r["records"]:
         assert rec["hash"] == "OK" and rec["signature"] == "OK"
         assert rec["mandateLink"].startswith("OK")
+        assert not str(rec["link"]).startswith("GAP")
 
 
 def test_root_verifies():
@@ -200,6 +202,7 @@ def test_merkle_prefixes():
 
 def test_cli_exit_codes(tmp_path, capsys):
     assert main([str(FIX / "nachweis-demo-allow.json"), "--server-key", SERVER]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "VERIFIED"
     d = fx("nachweis-demo-allow.json")
     d["records"][0]["reasons"] = ["OK", "FOUR_EYES_REQUIRED"]
     bad = tmp_path / "bad.json"
@@ -428,3 +431,183 @@ def test_tampered_parent_revocation_deny_breaks_hash():
     d["records"][2]["reasons"] = ["OK"]
     r = verify_nachweis(d, d["server"])
     assert r["records"][2]["hash"] == "FAIL" and not r["ok"]
+
+
+# Two mandates interleaved on the global chain, then one mandate exported alone.
+# A1, B1, A2, B2, A3. Session A is A1, A2, A3. A2 and A3 point at B, which is absent.
+
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _b58encode(raw: bytes) -> str:
+    n = int.from_bytes(raw, "big")
+    chars = []
+    while n:
+        n, rem = divmod(n, 58)
+        chars.append(_B58[rem])
+    pad = 0
+    for b in raw:
+        if b == 0:
+            pad += 1
+        else:
+            break
+    return ("1" * pad) + "".join(reversed(chars))
+
+
+def _throwaway_key():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    did = "did:key:z" + _b58encode(bytes([0xED, 0x01]) + pub)
+    return key, did
+
+
+def _sig(key, data: bytes) -> str:
+    return base64.urlsafe_b64encode(key.sign(data)).decode("ascii")
+
+
+def _interleaved_records(key):
+    """Global chain A1, B1, A2, B2, A3. Two sessions, each a v2 mandate chain."""
+    intent = {
+        "amount": "1.00", "currency": "EUR",
+        "payee": {"type": "domain", "value": "example.org"},
+        "purpose": "software", "rail": "mollie",
+    }
+    ih = intent_hash(intent)
+    plan = [("A", 1, "A1"), ("B", 1, "B1"), ("A", 2, "A2"), ("B", 2, "B2"), ("A", 3, "A3")]
+    records = []
+    prev = GENESIS
+    mprev = {"A": GENESIS, "B": GENESIS}
+    for i, (mandate, seq, rid) in enumerate(plan):
+        r = {
+            "id": rid, "kind": "pay", "refId": None, "mandateId": mandate, "agentId": None,
+            "principalId": "did:web:example.org", "intent": intent, "intentHash": ih,
+            "decision": "allow", "reasons": ["OK"], "stepUp": None,
+            "gateState": {"now": f"2026-12-09T10:00:0{i}.000Z"},
+            "rail": "mollie", "railRef": None, "railStatus": None,
+            "amount": "1.00", "currency": "EUR", "payee": intent["payee"],
+            "createdAt": f"2026-12-09T10:00:0{i}.500Z",
+            "prevHash": prev, "v": 2, "mandateSeq": seq, "mandatePrevHash": mprev[mandate],
+            "agentName": "synthetic",
+        }
+        r["hash"] = record_hash(r)
+        r["signature"] = _sig(key, bytes.fromhex(r["hash"]))
+        prev = r["hash"]
+        mprev[mandate] = r["hash"]
+        records.append(r)
+    return records
+
+
+def _signed_export(records, key, did):
+    doc = {
+        "format": "nachweis/v1",
+        "exportedAt": "2026-12-09T10:05:00.000Z",
+        "subject": "session",
+        "records": records,
+        "server": did,
+    }
+    doc["proof"] = {
+        "type": "Ed25519Canonical",
+        "verificationMethod": did,
+        "signature": _sig(key, canonicalize(doc).encode("utf-8")),
+    }
+    return doc
+
+
+def _session_a_export():
+    key, did = _throwaway_key()
+    records = _interleaved_records(key)
+    exported = [r for r in records if r["mandateId"] == "A"]
+    return _signed_export(exported, key, did), key, did
+
+
+def _resign(doc, key, index):
+    rec = doc["records"][index]
+    rec["hash"] = record_hash(rec)
+    rec["signature"] = _sig(key, bytes.fromhex(rec["hash"]))
+    body = {k: v for k, v in doc.items() if k != "proof"}
+    doc["proof"]["signature"] = _sig(key, canonicalize(body).encode("utf-8"))
+
+
+def test_interleaved_session_export_is_qualified_verified(tmp_path, capsys):
+    doc, _key, did = _session_a_export()
+    r = verify_nachweis(doc, did)
+    assert r["ok"] is True
+    assert r["exportProof"] == "OK"
+    assert r["verdict"] == "verified_session"
+    assert r["globalLinksNotCheckable"] == 2
+    assert r["records"][0]["link"] == "OK (genesis)"
+    assert r["records"][1]["link"].startswith("GAP")
+    assert r["records"][2]["link"].startswith("GAP")
+    for rec in r["records"]:
+        assert rec["hash"] == "OK" and rec["signature"] == "OK"
+        assert rec["mandateLink"].startswith("OK")
+        assert rec["intentHash"] == "OK"
+    path = tmp_path / "session-a.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert main([str(path), "--server-key", did]) == 0
+    text = capsys.readouterr().out
+    assert text.strip().splitlines()[-1] == "VERIFIED (session chain; 2 global links not checkable in this export)"
+    assert "link=GAP" in text
+    assert main([str(path), "--server-key", did, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "verified_session"
+    assert report["globalLinksNotCheckable"] == 2
+    assert report["ok"] is True
+    assert verdict_line(report) == "VERIFIED (session chain; 2 global links not checkable in this export)"
+    assert verdict_line({"ok": True, "verdict": "verified_session", "globalLinksNotCheckable": 1}) == (
+        "VERIFIED (session chain; 1 global link not checkable in this export)"
+    )
+
+
+def test_tampered_record_in_gapped_export_fails():
+    doc, _key, did = _session_a_export()
+    doc["records"][1]["amount"] = "9.99"
+    r = verify_nachweis(doc, did)
+    assert r["ok"] is False
+    assert r["verdict"] == "not_verified"
+    assert r["records"][1]["hash"] == "FAIL"
+
+
+def test_broken_mandate_link_in_gapped_export_fails():
+    doc, key, did = _session_a_export()
+    doc["records"][2]["mandatePrevHash"] = "f" * 64
+    _resign(doc, key, 2)
+    r = verify_nachweis(doc, did)
+    assert r["records"][2]["hash"] == "OK" and r["records"][2]["signature"] == "OK"
+    assert r["records"][2]["mandateLink"] == "FAIL"
+    assert r["records"][2]["link"] == "FAIL"
+    assert r["exportProof"] == "OK"
+    assert r["ok"] is False and r["verdict"] == "not_verified"
+
+
+def test_prevhash_in_export_but_not_predecessor_fails():
+    doc, key, did = _session_a_export()
+    # A3's prevHash names A1, which is in the file, but A2 is the preceding record.
+    doc["records"][2]["prevHash"] = doc["records"][0]["hash"]
+    _resign(doc, key, 2)
+    r = verify_nachweis(doc, did)
+    assert r["records"][2]["hash"] == "OK" and r["records"][2]["signature"] == "OK"
+    assert r["records"][2]["mandateLink"].startswith("OK")
+    assert r["records"][2]["link"] == "FAIL"
+    assert r["ok"] is False and r["verdict"] == "not_verified"
+
+
+def test_contiguous_interleaved_chain_stays_verified(tmp_path, capsys):
+    key, did = _throwaway_key()
+    doc = _signed_export(_interleaved_records(key), key, did)
+    r = verify_nachweis(doc, did)
+    assert r["ok"] is True
+    assert r["verdict"] == "verified"
+    assert r["globalLinksNotCheckable"] == 0
+    assert r["records"][0]["link"] == "OK (genesis)"
+    for rec in r["records"][1:]:
+        assert rec["link"] == "OK"
+        assert rec["mandateLink"].startswith("OK")
+    path = tmp_path / "full.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert main([str(path), "--server-key", did]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "VERIFIED"

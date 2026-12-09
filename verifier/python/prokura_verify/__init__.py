@@ -407,6 +407,13 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
     credential and the other top-level fields are not bound. A proof that is present
     is unchanged ("OK" or "FAIL"). A bare list of records is not an export and has
     no exportProof.
+
+    A global prevHash that names no record in this file is link "GAP" when the
+    mandate link is intact, and that does not fail ok. The report then carries
+    verdict "verified_session" and globalLinksNotCheckable. A contiguous slice
+    stays verdict "verified". A prevHash that names a record in the file but is
+    not the preceding one, a broken mandate link, and any hash or signature
+    failure stay verdict "not_verified".
     """
     warnings: List[str] = []
     # A bare list is not an export: it has no proof slot. Only a JSON object can be ABSENT.
@@ -450,6 +457,8 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
     results = []
     prev_hash: Optional[str] = None
     last_by_mandate: Dict[str, Dict[str, Any]] = {}
+    # Hashes present in this file. A prevHash that is not among them leaves the export.
+    hashes_in_file = {h for h in (rec.get("hash") for rec in records) if isinstance(h, str)}
 
     for i, r in enumerate(records):
         res: Dict[str, Any] = {"id": r.get("id"), "kind": r.get("kind"), "decision": r.get("decision")}
@@ -460,14 +469,8 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
         except (TypeError, ValueError) as e:
             res["hash"] = f"FAIL ({e})"
 
-        # §3.3: chain link
-        if i == 0:
-            res["link"] = "OK (genesis)" if r.get("prevHash") == GENESIS else "EXTERNAL (chain starts before this file)"
-        else:
-            res["link"] = "OK" if r.get("prevHash") == prev_hash else "FAIL"
-        prev_hash = r.get("hash")
-
-        # §3.3: v2 per-mandate chain
+        # §3.3: v2 per-mandate chain. Computed first: a global gap is only
+        # allowed when this link is intact.
         if r.get("v") == 2 and not isinstance(r.get("v"), bool):
             m = r.get("mandateId")
             last = last_by_mandate.get(m)
@@ -479,6 +482,24 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
             else:
                 res["mandateLink"] = "EXTERNAL (earlier records of this mandate are not in this file)"
             last_by_mandate[m] = r
+
+        # §3.3: global chain. The first record of a slice is EXTERNAL, as before.
+        # A later prevHash that names no record in this file is GAP when the
+        # mandate link is intact, and FAIL when it is not. A prevHash that names
+        # a record in this file but is not the preceding record is FAIL.
+        prev = r.get("prevHash")
+        mandate_ok = str(res.get("mandateLink", "")).startswith("OK")
+        if i == 0:
+            res["link"] = "OK (genesis)" if prev == GENESIS else "EXTERNAL (chain starts before this file)"
+        elif prev == prev_hash:
+            res["link"] = "OK"
+        elif prev in hashes_in_file:
+            res["link"] = "FAIL"
+        elif mandate_ok:
+            res["link"] = "GAP (global prevHash is not in this export)"
+        else:
+            res["link"] = "FAIL"
+        prev_hash = r.get("hash")
 
         # §3.5 and §4: Ed25519 over the raw 32-byte hash, by the key valid at createdAt
         if server is not None:
@@ -535,6 +556,14 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
 
     report["warnings"] = warnings
     report["ok"] = failures == 0
+    gaps = sum(1 for rec in results if str(rec.get("link", "")).startswith("GAP"))
+    report["globalLinksNotCheckable"] = gaps
+    if not report["ok"]:
+        report["verdict"] = "not_verified"
+    elif gaps:
+        report["verdict"] = "verified_session"
+    else:
+        report["verdict"] = "verified"
     return report
 
 
