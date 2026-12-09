@@ -30,15 +30,6 @@ There is no model in this path. The gate is a pure function of the credential, t
 | `FOUR_EYES_REQUIRED` | The amount is above `fourEyesAbove` and no passkey approval has been verified for this intent. The only code that leads to `step_up`. A rejected step-up is recorded as `deny` with this code. |
 | `VOP_MISMATCH` | Reserved for verification of payee (the payee's name does not match the account). The current gate has no verification-of-payee input and never emits it. |
 
-## Decision rule in code
+## Where a decision comes from
 
-```ts
-function decide(reasons: string[]): "allow" | "step_up" | "deny" {
-  const failing = reasons.filter((r) => r !== "OK");
-  if (failing.length === 0) return "allow";
-  if (failing.every((r) => r === "FOUR_EYES_REQUIRED")) return "step_up";
-  return "deny";
-}
-```
-
-The gate returns the decision itself. This function is useful for checking that the decision in a Nachweis matches its reasons.
+The outcomes above are chosen by the Prokura gate. The gate is not part of this repository. The verifiers here check integrity and signatures only: a Nachweis that passes is intact and was signed (see [nachweis-format.md](nachweis-format.md) §7). Matching a recorded decision against its reason codes is a gate re-run, and that check lives with the gate.

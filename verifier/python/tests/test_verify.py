@@ -9,7 +9,7 @@ import re
 
 from prokura_verify import (
     canonicalize, ed25519_ok, inclusion_proof, merkle_leaf, merkle_node, merkle_root, record_hash, record_leaf,
-    verify_any, verify_inclusion, verify_nachweis, verify_proof, verify_root,
+    server_key_at, verify_any, verify_inclusion, verify_nachweis, verify_proof, verify_root,
 )
 from prokura_verify.__main__ import main
 
@@ -278,6 +278,60 @@ def test_key_rotation():
     t = fx("synthetic-rotation.json")
     t["serverKeys"][0]["validUntil"] = t["serverKeys"][1]["validFrom"] = "2026-02-01T08:00:00.000Z"
     assert not verify_nachweis(t, ring)["ok"]
+
+
+# §4: a window contains createdAt when validFrom <= createdAt < validUntil.
+# The instant at validUntil is outside that window: the next window when one
+# starts there, otherwise the fallback server key. validUntil null is the
+# active key and has no end (docs/nachweis-format.md §4).
+_WINDOW_OLD = "did:key:old"
+_WINDOW_NEW = "did:key:new"
+_WINDOW_FALLBACK = "did:key:server"
+_CLOSED_WINDOWS = [
+    {"id": _WINDOW_OLD, "validFrom": "2026-02-01T10:00:00.000Z", "validUntil": "2026-02-01T11:00:00.000Z"},
+    {"id": _WINDOW_NEW, "validFrom": "2026-02-01T11:00:00.000Z", "validUntil": "2026-02-01T12:00:00.000Z"},
+]
+_OPEN_WINDOWS = [
+    {"id": _WINDOW_OLD, "validFrom": "2026-02-01T10:00:00.000Z", "validUntil": "2026-02-01T11:00:00.000Z"},
+    {"id": _WINDOW_NEW, "validFrom": "2026-02-01T11:00:00.000Z", "validUntil": None},
+]
+
+
+@pytest.mark.parametrize(
+    "keys,created_at,expected",
+    [
+        (_CLOSED_WINDOWS, "2026-02-01T09:59:59.999Z", _WINDOW_FALLBACK),
+        (_CLOSED_WINDOWS, "2026-02-01T10:00:00.000Z", _WINDOW_OLD),
+        (_CLOSED_WINDOWS, "2026-02-01T10:00:00.001Z", _WINDOW_OLD),
+        (_CLOSED_WINDOWS, "2026-02-01T10:59:59.999Z", _WINDOW_OLD),
+        (_CLOSED_WINDOWS, "2026-02-01T11:00:00.000Z", _WINDOW_NEW),
+        (_CLOSED_WINDOWS, "2026-02-01T11:00:00.001Z", _WINDOW_NEW),
+        (_CLOSED_WINDOWS, "2026-02-01T11:59:59.999Z", _WINDOW_NEW),
+        (_CLOSED_WINDOWS, "2026-02-01T12:00:00.000Z", _WINDOW_FALLBACK),
+        (_CLOSED_WINDOWS, "2026-02-01T12:00:00.001Z", _WINDOW_FALLBACK),
+        (_OPEN_WINDOWS, "2026-02-01T10:59:59.999Z", _WINDOW_OLD),
+        (_OPEN_WINDOWS, "2026-02-01T11:00:00.000Z", _WINDOW_NEW),
+        (_OPEN_WINDOWS, "2026-02-01T11:00:00.001Z", _WINDOW_NEW),
+        (_OPEN_WINDOWS, "2026-03-01T00:00:00.000Z", _WINDOW_NEW),
+    ],
+    ids=[
+        "1ms-before-start",
+        "at-start",
+        "1ms-after-start",
+        "1ms-before-end",
+        "at-end-belongs-to-next-window",
+        "1ms-after-shared-boundary",
+        "1ms-before-final-end",
+        "at-final-end",
+        "1ms-after-final-end",
+        "open-1ms-before-start",
+        "open-at-start",
+        "open-1ms-after-start",
+        "open-window-has-no-end",
+    ],
+)
+def test_server_key_at_window_boundaries(keys, created_at, expected):
+    assert server_key_at(keys, created_at, _WINDOW_FALLBACK) == expected
 
 
 def test_cli_proof_and_key_ring(tmp_path):
