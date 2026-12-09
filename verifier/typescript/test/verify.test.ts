@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   canonicalize, ed25519Ok, recordHash, verifyNachweis, verifyRoot, verifyProof, verifyAny, merkleLeaf, merkleNode,
-  merkleRoot, inclusionProof, verifyInclusion, recordLeaf,
+  merkleRoot, inclusionProof, verifyInclusion, recordLeaf, serverKeyAt,
 } from "../src/index.js";
 
 const fx = (f: string) => JSON.parse(readFileSync(new URL(`../../../fixtures/${f}`, import.meta.url), "utf8"));
@@ -297,6 +297,42 @@ test("key rotation: each record is checked against the key valid at its createdA
   t.serverKeys[0].validUntil = t.serverKeys[1].validFrom = "2026-02-01T08:00:00.000Z";
   assert.equal(verifyNachweis(t, { serverKey: ring }).ok, false);
 });
+
+// §4: a window contains createdAt when validFrom <= createdAt < validUntil.
+// The instant at validUntil is outside that window: the next window when one
+// starts there, otherwise the fallback server key. validUntil null is the
+// active key and has no end (docs/nachweis-format.md §4).
+const windowOld = "did:key:old";
+const windowNew = "did:key:new";
+const windowFallback = "did:key:server";
+const closedWindows = [
+  { id: windowOld, validFrom: "2026-02-01T10:00:00.000Z", validUntil: "2026-02-01T11:00:00.000Z" },
+  { id: windowNew, validFrom: "2026-02-01T11:00:00.000Z", validUntil: "2026-02-01T12:00:00.000Z" },
+];
+const openWindows = [
+  { id: windowOld, validFrom: "2026-02-01T10:00:00.000Z", validUntil: "2026-02-01T11:00:00.000Z" },
+  { id: windowNew, validFrom: "2026-02-01T11:00:00.000Z", validUntil: null },
+];
+const windowBoundaryCases: Array<[string, unknown, string, string]> = [
+  ["1ms-before-start", closedWindows, "2026-02-01T09:59:59.999Z", windowFallback],
+  ["at-start", closedWindows, "2026-02-01T10:00:00.000Z", windowOld],
+  ["1ms-after-start", closedWindows, "2026-02-01T10:00:00.001Z", windowOld],
+  ["1ms-before-end", closedWindows, "2026-02-01T10:59:59.999Z", windowOld],
+  ["at-end-belongs-to-next-window", closedWindows, "2026-02-01T11:00:00.000Z", windowNew],
+  ["1ms-after-shared-boundary", closedWindows, "2026-02-01T11:00:00.001Z", windowNew],
+  ["1ms-before-final-end", closedWindows, "2026-02-01T11:59:59.999Z", windowNew],
+  ["at-final-end", closedWindows, "2026-02-01T12:00:00.000Z", windowFallback],
+  ["1ms-after-final-end", closedWindows, "2026-02-01T12:00:00.001Z", windowFallback],
+  ["open-1ms-before-start", openWindows, "2026-02-01T10:59:59.999Z", windowOld],
+  ["open-at-start", openWindows, "2026-02-01T11:00:00.000Z", windowNew],
+  ["open-1ms-after-start", openWindows, "2026-02-01T11:00:00.001Z", windowNew],
+  ["open-window-has-no-end", openWindows, "2026-03-01T00:00:00.000Z", windowNew],
+];
+for (const [name, keys, createdAt, expected] of windowBoundaryCases) {
+  test(`serverKeyAt §4 boundary: ${name}`, () => {
+    assert.equal(serverKeyAt(keys, createdAt, windowFallback), expected);
+  });
+}
 
 const b64urlPad = (raw: Uint8Array) => {
   const s = Buffer.from(raw).toString("base64url");
