@@ -215,9 +215,27 @@ export interface Report {
   /** Set when the export carries serverKeys (a key rotation). */
   serverKeys?: string;
   warnings: string[];
+  /**
+   * "verified" when the slice is contiguous, "verified_session" when the only
+   * non-passing global links are GAP, "not_verified" otherwise. Absent on
+   * roots and proofs.
+   */
+  verdict?: "verified" | "verified_session" | "not_verified";
+  /** How many global prevHash links name a record this export does not contain. */
+  globalLinksNotCheckable?: number;
 }
 
 const isFail = (v: unknown) => typeof v === "string" && v.startsWith("FAIL");
+
+/** Plain VERIFIED, the session-chain qualification, or NOT VERIFIED. Both verified forms pass. */
+export function verdictLine(report: { ok?: boolean; verdict?: string; globalLinksNotCheckable?: number }): string {
+  if (report.verdict === "verified_session") {
+    const n = report.globalLinksNotCheckable ?? 0;
+    const noun = n === 1 ? "link" : "links";
+    return `VERIFIED (session chain; ${n} global ${noun} not checkable in this export)`;
+  }
+  return report.ok ? "VERIFIED" : "NOT VERIFIED";
+}
 
 export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } = {}): Report {
   const warnings: string[] = [];
@@ -240,6 +258,7 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
   let failures = 0;
   let prev: string | undefined;
   const lastByMandate = new Map<unknown, NachweisRecord>();
+  const hashesInFile = new Set(records.map((rec) => rec.hash).filter((h): h is string => typeof h === "string"));
 
   const report: Report = { ok: false, records: results, warnings };
   if (pinned && server && !pinned.has(server)) {
@@ -256,10 +275,7 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
     const res: RecordResult = { id: r.id, kind: r.kind, decision: r.decision };
     try { res.hash = recordHash(r) === r.hash ? "OK" : "FAIL"; } catch (e) { res.hash = `FAIL (${(e as Error).message})`; }
 
-    if (i === 0) res.link = r.prevHash === GENESIS ? "OK (genesis)" : "EXTERNAL (chain starts before this file)";
-    else res.link = r.prevHash === prev ? "OK" : "FAIL";
-    prev = r.hash as string;
-
+    // §3.3: mandate link first. A global gap is only allowed when it is intact.
     if (r.v === 2) {
       const last = lastByMandate.get(r.mandateId);
       if (last) {
@@ -271,6 +287,16 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
       }
       lastByMandate.set(r.mandateId, r);
     }
+
+    // §3.3: global chain. First record of a slice stays EXTERNAL. A later prevHash
+    // that names no record in this file is GAP when the mandate link is intact.
+    const mandateOk = typeof res.mandateLink === "string" && res.mandateLink.startsWith("OK");
+    if (i === 0) res.link = r.prevHash === GENESIS ? "OK (genesis)" : "EXTERNAL (chain starts before this file)";
+    else if (r.prevHash === prev) res.link = "OK";
+    else if (typeof r.prevHash === "string" && hashesInFile.has(r.prevHash)) res.link = "FAIL";
+    else if (mandateOk) res.link = "GAP (global prevHash is not in this export)";
+    else res.link = "FAIL";
+    prev = r.hash as string;
 
     if (server) {
       const key = serverKeyAt(doc.serverKeys, r.createdAt, server);
@@ -311,6 +337,9 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
     failures++;
   }
   report.ok = failures === 0;
+  const gaps = results.filter((rec) => typeof rec.link === "string" && rec.link.startsWith("GAP")).length;
+  report.globalLinksNotCheckable = gaps;
+  report.verdict = !report.ok ? "not_verified" : gaps ? "verified_session" : "verified";
   return report;
 }
 

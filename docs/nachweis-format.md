@@ -102,7 +102,7 @@ hash = hex(SHA-256(JCS([prevHash, intent, decision, reasons, railRef, createdAt,
 
 ### 3.3 Chain links
 
-- **Global chain:** each record's `prevHash` is the `hash` of the record before it in our ledger. An export holds a slice of that chain, so its first record usually links to a record outside the file; verifiers report that as `EXTERNAL`, not as a failure.
+- **Global chain:** each record's `prevHash` is the `hash` of the record before it in our ledger. An export holds a slice of that chain, so its first record usually links to a record outside the file; verifiers report that as `EXTERNAL`, not as a failure. A later record whose `prevHash` is not the hash of any record in the file is `GAP` when its mandate link is intact (it matches the previous record of the same mandate in the file, or the record is that mandate's first), and `FAIL` when the mandate link is not intact. A `prevHash` that equals the hash of a record in the file, but not the preceding record in the file, is `FAIL`.
 - **Mandate chain (v2):** within one mandate, `mandatePrevHash` is the `hash` of that mandate's previous record and `mandateSeq` goes up by one.
 
 ### 3.4 Intent hash
@@ -237,6 +237,8 @@ To check it:
 | inclusion proofs | §5 |
 
 A missing or null top-level export proof is `exportProof: "ABSENT"` and the export is not ok (§3.7). Record checks still run.
+
+A global link reported as `GAP` is not a failure. When every hash, signature and mandate link passes and the only non-passing global links are these gaps, `ok` stays true and `verdict` is `verified_session`, with `globalLinksNotCheckable` set to how many. The text verdict is `VERIFIED (session chain; N global links not checkable in this export)`. That proves the records and the mandate chain in the file. It does not prove that no other records exist on the global chain. A contiguous slice has no `GAP`: `verdict` is `verified` and the text is `VERIFIED`. Exit code `0` covers both. `not_verified` (exit `1`) is unchanged for a real link break, a broken mandate link, or any hash or signature failure.
 
 They do not:
 

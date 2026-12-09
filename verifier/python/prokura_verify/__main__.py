@@ -8,6 +8,19 @@ import sys
 from . import verify_any
 
 
+def verdict_line(report: dict) -> str:
+    """Plain VERIFIED, the session-chain qualification, or NOT VERIFIED.
+
+    Both verified forms are a passing result. The qualification counts global
+    prevHash links whose target is not in this file.
+    """
+    if report.get("verdict") == "verified_session":
+        n = report.get("globalLinksNotCheckable") or 0
+        noun = "link" if n == 1 else "links"
+        return f"VERIFIED (session chain; {n} global {noun} not checkable in this export)"
+    return "VERIFIED" if report["ok"] else "NOT VERIFIED"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="prokura-verify",
@@ -44,7 +57,7 @@ def main(argv=None) -> int:
                   f"signature={report['signature']} inclusion={report['inclusion']}{rec}")
         else:
             print(f"{report['format'] or 'root'} {report['id'] or report['date']} treeSize={report['treeSize']} signature={report['signature']}")
-        print("VERIFIED" if report["ok"] else "NOT VERIFIED")
+        print(verdict_line(report))
     return 0 if report["ok"] else 1
 
 
