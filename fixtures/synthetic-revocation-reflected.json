@@ -1,0 +1,154 @@
+{
+  "format": "nachweis/v1",
+  "note": "SYNTHETIC test data signed with a throwaway key. Not issued by Prokura. An allow is followed by a revocation whose receivedAt (operator clock) is after the decision and before submission. The execution record's statusAtSubmission read does reflect the revocation (revocationSeq 1), and the instruction was not submitted to the rail (railRef is null). The offline verifiers check integrity and signatures, and when these fields are present that they are well-formed. This ordering is revocationRead=OK. The verifiers do not re-run the gate, check status lists, or decide whether the rail could still have stopped the payment (docs/nachweis-format.md §3.8 and §7).",
+  "exportedAt": "2026-04-01T10:00:06.000Z",
+  "subject": "M2-EXEC",
+  "records": [
+    {
+      "mandateId": "M2",
+      "agentId": "did:key:z6MkvMJrrsqtJvLoPX752oCHYCPHBDUSiPK1xuqTURECXMVX",
+      "principalId": "did:web:example.org",
+      "rail": "mollie",
+      "amount": "9.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.org"
+      },
+      "stepUp": null,
+      "v": 2,
+      "agentName": "reflected-agent",
+      "id": "M2-ALLOW",
+      "kind": "pay",
+      "refId": null,
+      "decision": "allow",
+      "reasons": [
+        "OK"
+      ],
+      "gateState": {
+        "now": "2026-04-01T10:00:00.000Z",
+        "spentThisPeriod": "0.00",
+        "seenInvoiceHashes": [],
+        "seenNonces": [],
+        "revocationBit": false,
+        "credentialProofValid": true,
+        "stepUpApproved": false
+      },
+      "intent": {
+        "mandateId": "M2",
+        "agentId": "did:key:z6MkvMJrrsqtJvLoPX752oCHYCPHBDUSiPK1xuqTURECXMVX",
+        "amount": "9.00",
+        "currency": "EUR",
+        "payee": {
+          "type": "domain",
+          "value": "example.org"
+        },
+        "purpose": "software",
+        "reference": {},
+        "rail": "mollie",
+        "protocol": "ap2",
+        "nonce": "reflected-allow-nonce-01",
+        "createdAt": "2026-04-01T10:00:00.000Z",
+        "agentSignature": "EhbUpjlUMLevVfsaSGyO641H-b_H9KDvJuYLbaAhFZBEszJh4JQc2MT7Un0bHQjGcNhnUJbClYofG-sYRlvAAA=="
+      },
+      "intentHash": "sha256:7148287b601aa10f6b74b0d1212b07f966d6045fac9af2b4b86fd3b8cc7486e4",
+      "railRef": null,
+      "railStatus": null,
+      "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "createdAt": "2026-04-01T10:00:00.500Z",
+      "mandateSeq": 1,
+      "mandatePrevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "63917aef6c82e73b6596d5de814a5466dc2aeb74884e4f5979a41e1db97bf3b9",
+      "signature": "HroeOFfyQvsE65VXgVmSNeNaJrEQNd_e26DR3r9-K-Izd9IjQaQrrjf1v3L06l96E4o4aA7XHQF-5bPaZFWMBQ=="
+    },
+    {
+      "id": "M2-REVOKE",
+      "kind": "revocation",
+      "refId": null,
+      "mandateId": "M2",
+      "agentId": null,
+      "principalId": "did:web:example.org",
+      "intent": null,
+      "intentHash": null,
+      "decision": null,
+      "reasons": [],
+      "stepUp": null,
+      "gateState": null,
+      "rail": null,
+      "railRef": null,
+      "railStatus": null,
+      "amount": null,
+      "currency": null,
+      "payee": null,
+      "createdAt": "2026-04-01T10:00:02.500Z",
+      "v": 2,
+      "mandateSeq": 2,
+      "mandatePrevHash": "63917aef6c82e73b6596d5de814a5466dc2aeb74884e4f5979a41e1db97bf3b9",
+      "agentName": null,
+      "prevHash": "63917aef6c82e73b6596d5de814a5466dc2aeb74884e4f5979a41e1db97bf3b9",
+      "requestedBy": "did:web:example.org",
+      "receivedAt": "2026-04-01T10:00:02.000Z",
+      "receivedAtClock": "operator",
+      "revocationSeq": 1,
+      "hash": "56007808d0aac491e63db673d74d4ad7e0484169a98d4a2681bc459bc84234eb",
+      "signature": "EVr_1l4buo_kw4WdzFtKplLdkimKyEWv4qWfwAEdIbkiD3IcwQKR1hR9dYaUeT8CiljBSAvTwL5GmFFunSgXBw=="
+    },
+    {
+      "mandateId": "M2",
+      "agentId": "did:key:z6MkvMJrrsqtJvLoPX752oCHYCPHBDUSiPK1xuqTURECXMVX",
+      "principalId": "did:web:example.org",
+      "rail": "mollie",
+      "amount": "9.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.org"
+      },
+      "stepUp": null,
+      "v": 2,
+      "agentName": "reflected-agent",
+      "id": "M2-EXEC",
+      "kind": "execution",
+      "refId": "M2-ALLOW",
+      "decision": null,
+      "reasons": [],
+      "gateState": null,
+      "intent": {
+        "mandateId": "M2",
+        "agentId": "did:key:z6MkvMJrrsqtJvLoPX752oCHYCPHBDUSiPK1xuqTURECXMVX",
+        "amount": "9.00",
+        "currency": "EUR",
+        "payee": {
+          "type": "domain",
+          "value": "example.org"
+        },
+        "purpose": "software",
+        "reference": {},
+        "rail": "mollie",
+        "protocol": "ap2",
+        "nonce": "reflected-allow-nonce-01",
+        "createdAt": "2026-04-01T10:00:00.000Z",
+        "agentSignature": "EhbUpjlUMLevVfsaSGyO641H-b_H9KDvJuYLbaAhFZBEszJh4JQc2MT7Un0bHQjGcNhnUJbClYofG-sYRlvAAA=="
+      },
+      "intentHash": "sha256:7148287b601aa10f6b74b0d1212b07f966d6045fac9af2b4b86fd3b8cc7486e4",
+      "railRef": null,
+      "railStatus": null,
+      "prevHash": "56007808d0aac491e63db673d74d4ad7e0484169a98d4a2681bc459bc84234eb",
+      "createdAt": "2026-04-01T10:00:04.500Z",
+      "mandateSeq": 3,
+      "mandatePrevHash": "56007808d0aac491e63db673d74d4ad7e0484169a98d4a2681bc459bc84234eb",
+      "statusAtSubmission": {
+        "readAt": "2026-04-01T10:00:04.000Z",
+        "revocationSeq": 1
+      },
+      "hash": "e4966130ed10e3a169c522b328ea7815e33e5a392f1a3057a7c158099458ad62",
+      "signature": "-9ZBwIbkwNDekVNi7VDJidniJaxzQ6DrXAq0cOB39usyg38um_iBEpCbs1lwNzSoGPOHz8bAZinD7KTwRDsxCw=="
+    }
+  ],
+  "server": "did:key:z6MkuzWtUx1QqTFiBN92et9a5mUZjhi6MvVpndWNAVS8ydEJ",
+  "proof": {
+    "type": "Ed25519Canonical",
+    "verificationMethod": "did:key:z6MkuzWtUx1QqTFiBN92et9a5mUZjhi6MvVpndWNAVS8ydEJ",
+    "signature": "LORMRNRMvc_c2eGQNhS-evYNZ4VHSCnDfoe2zHBeUBUGu03-HYGfZG9TbgAovVCwjkWWxFLVB5AMELIP3fplDg=="
+  }
+}
