@@ -611,3 +611,274 @@ def test_contiguous_interleaved_chain_stays_verified(tmp_path, capsys):
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert main([str(path), "--server-key", did]) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1] == "VERIFIED"
+
+
+# §2.4 / §3.8. Receipt time on a revocation, and the revocation sequence read at
+# submission on an execution. Old records omit the keys. LAG is the recorded
+# ordering when a revocation was received before that read and is not in it.
+
+_LAG = (
+    "LAG (revocation M1-REVOKE seq 1 receivedAt 2026-04-01T10:00:02.000Z "
+    "is before readAt 2026-04-01T10:00:04.000Z and above revocationSeq 0)"
+)
+
+
+def test_pre_receipt_exports_have_no_revocation_read_check():
+    names = REAL + ["synthetic-chain.json", "synthetic-parent-revocation.json", "synthetic-rotation.json"]
+    for name in names:
+        d = fx(name)
+        r = verify_nachweis(d, d.get("server") or SERVER)
+        assert r["revocationReadsLagging"] == 0, name
+        for rec in r["records"]:
+            assert "revocation" not in rec and "revocationRead" not in rec, (name, rec.get("id"))
+
+
+def _gap_records():
+    payee = {"type": "domain", "value": "example.org"}
+    allow = {
+        "id": "M1-ALLOW", "kind": "pay", "refId": None, "mandateId": "M1", "agentId": None,
+        "principalId": "did:web:example.org", "intent": None, "intentHash": None,
+        "decision": "allow", "reasons": ["OK"], "stepUp": None,
+        "gateState": {"now": "2026-04-01T10:00:00.000Z", "revocationBit": False},
+        "rail": "mollie", "railRef": None, "railStatus": None,
+        "amount": "9.00", "currency": "EUR", "payee": payee,
+        "createdAt": "2026-04-01T10:00:00.500Z", "v": 2, "agentName": "synthetic",
+    }
+    revocation = {
+        "id": "M1-REVOKE", "kind": "revocation", "refId": None, "mandateId": "M1", "agentId": None,
+        "principalId": "did:web:example.org", "intent": None, "intentHash": None,
+        "decision": None, "reasons": [], "stepUp": None, "gateState": None,
+        "rail": None, "railRef": None, "railStatus": None,
+        "amount": None, "currency": None, "payee": None,
+        "createdAt": "2026-04-01T10:00:02.500Z", "v": 2, "agentName": None,
+        "requestedBy": "did:web:example.org",
+        "receivedAt": "2026-04-01T10:00:02.000Z",
+        "receivedAtClock": "operator",
+        "revocationSeq": 1,
+    }
+    execution = {
+        "id": "M1-EXEC", "kind": "execution", "refId": "M1-ALLOW", "mandateId": "M1", "agentId": None,
+        "principalId": "did:web:example.org", "intent": None, "intentHash": None,
+        "decision": None, "reasons": [], "stepUp": None, "gateState": None,
+        "rail": "mollie", "railRef": "tr_gap_1", "railStatus": None,
+        "amount": "9.00", "currency": "EUR", "payee": payee,
+        "createdAt": "2026-04-01T10:00:05.500Z", "v": 2, "agentName": "synthetic",
+        "statusAtSubmission": {"readAt": "2026-04-01T10:00:04.000Z", "revocationSeq": 0},
+    }
+    return [allow, revocation, execution]
+
+
+def _chain_export(records, key, did):
+    prev = None
+    last = {}
+    for i, rec in enumerate(records):
+        rec["prevHash"] = GENESIS if i == 0 else prev
+        if rec.get("v") == 2 and isinstance(rec.get("mandateId"), str):
+            prior = last.get(rec["mandateId"])
+            if prior is None:
+                rec["mandateSeq"] = 1
+                rec["mandatePrevHash"] = GENESIS
+            else:
+                rec["mandateSeq"] = prior["mandateSeq"] + 1
+                rec["mandatePrevHash"] = prior["hash"]
+        rec["hash"] = record_hash(rec)
+        rec["signature"] = _sig(key, bytes.fromhex(rec["hash"]))
+        prev = rec["hash"]
+        if rec.get("v") == 2 and isinstance(rec.get("mandateId"), str):
+            last[rec["mandateId"]] = rec
+    return _signed_export(records, key, did)
+
+
+def _verify_gap(tweaks=None):
+    key, did = _throwaway_key()
+    records = _gap_records()
+    if tweaks:
+        tweaks(records)
+    return verify_nachweis(_chain_export(records, key, did), did)
+
+
+def _kinds(report, kind):
+    return [rec for rec in report["records"] if rec["kind"] == kind]
+
+
+def test_revocation_between_allow_and_execution_is_lag(tmp_path, capsys):
+    d = fx("synthetic-revocation-gap.json")
+    r = verify_nachweis(d, d["server"])
+    assert r["ok"] is True, json.dumps(r, indent=2)
+    assert r["exportProof"] == "OK"
+    assert r["verdict"] == "verified"
+    assert r["revocationReadsLagging"] == 1
+    assert "revocation" not in r["records"][0] and "revocationRead" not in r["records"][0]
+    assert r["records"][1]["revocation"] == "OK"
+    assert r["records"][2]["revocationRead"] == _LAG
+    assert r["records"][0]["agentSignature"] == "OK"
+    assert r["records"][2]["agentSignature"] == "OK"
+    assert "agentSignature" not in r["records"][1]
+    allow, revocation, execution = d["records"]
+    for key in ("requestedBy", "receivedAt", "receivedAtClock", "revocationSeq", "statusAtSubmission"):
+        assert key not in allow
+    assert allow["decision"] == "allow" and allow["kind"] == "pay"
+    assert revocation["kind"] == "revocation"
+    assert revocation["requestedBy"] == "did:web:example.org"
+    assert revocation["receivedAtClock"] == "operator"
+    assert revocation["revocationSeq"] == 1
+    assert revocation["receivedAt"] < revocation["createdAt"]
+    assert execution["kind"] == "execution" and execution["refId"] == allow["id"]
+    assert execution["statusAtSubmission"] == {"readAt": "2026-04-01T10:00:04.000Z", "revocationSeq": 0}
+    assert allow["mandateId"] == revocation["mandateId"] == execution["mandateId"]
+    assert allow["createdAt"] < revocation["receivedAt"] < execution["statusAtSubmission"]["readAt"] < execution["createdAt"]
+    assert verdict_line(r) == "VERIFIED (1 revocation read lags a revocation received earlier)"
+    path = tmp_path / "gap.json"
+    path.write_text(json.dumps(d), encoding="utf-8")
+    assert main([str(path), "--server-key", d["server"]]) == 0
+    text = capsys.readouterr().out
+    assert "revocationRead=LAG" in text
+    assert "revocation=OK" in text
+    assert text.strip().splitlines()[-1] == "VERIFIED (1 revocation read lags a revocation received earlier)"
+    assert main([str(path), "--server-key", d["server"], "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is True and report["revocationReadsLagging"] == 1
+    assert report["records"][2]["revocationRead"] == _LAG
+
+
+def test_revocation_read_lag_follows_recorded_instants():
+    reflected = _verify_gap(lambda rs: rs[2]["statusAtSubmission"].__setitem__("revocationSeq", 1))
+    assert reflected["ok"] and reflected["records"][2]["revocationRead"] == "OK"
+    assert reflected["revocationReadsLagging"] == 0 and reflected["verdict"] == "verified"
+    assert verdict_line(reflected) == "VERIFIED"
+
+    after = _verify_gap(lambda rs: rs[2]["statusAtSubmission"].__setitem__("readAt", "2026-04-01T10:00:01.000Z"))
+    assert after["ok"] and after["records"][2]["revocationRead"] == "OK"
+
+    same = _verify_gap(lambda rs: rs[2]["statusAtSubmission"].__setitem__("readAt", "2026-04-01T10:00:02.000Z"))
+    assert same["ok"] and same["records"][2]["revocationRead"] == "OK"
+
+    def offset_equal(rs):
+        rs[1]["receivedAt"] = "2026-04-01T10:00:04.000+00:00"
+        rs[1]["createdAt"] = "2026-04-01T10:00:04.500Z"
+        rs[2]["statusAtSubmission"]["readAt"] = "2026-04-01T10:00:04.000Z"
+    equal_offset = _verify_gap(offset_equal)
+    assert equal_offset["ok"] and equal_offset["records"][2]["revocationRead"] == "OK"
+
+    # 09:00 at UTC-2 is 11:00Z, after the 10:00Z read. String order would say otherwise.
+    def looks_earlier(rs):
+        rs[1]["receivedAt"] = "2026-04-01T09:00:00.000-02:00"
+        rs[1]["createdAt"] = "2026-04-01T11:00:01.000Z"
+    later_in_utc = _verify_gap(looks_earlier)
+    assert later_in_utc["ok"] and later_in_utc["records"][2]["revocationRead"] == "OK"
+
+    # 12:00 at UTC+2 is 10:00:02Z, before the 10:00:04Z read.
+    actually_earlier = _verify_gap(lambda rs: rs[1].__setitem__("receivedAt", "2026-04-01T12:00:02.000+02:00"))
+    assert actually_earlier["ok"] and actually_earlier["records"][2]["revocationRead"].startswith("LAG")
+
+    def leap(rs):
+        rs[1]["receivedAt"] = "2024-02-29T00:00:00.000Z"
+        rs[1]["createdAt"] = "2024-03-01T00:00:00.000Z"
+        rs[2]["statusAtSubmission"]["readAt"] = "2024-03-01T00:00:00.000Z"
+    assert _verify_gap(leap)["records"][2]["revocationRead"].startswith("LAG")
+
+    def after_leap(rs):
+        rs[1]["receivedAt"] = "2024-03-01T00:00:00.000Z"
+        rs[1]["createdAt"] = "2024-03-01T00:00:01.000Z"
+        rs[2]["statusAtSubmission"]["readAt"] = "2024-02-29T00:00:00.000Z"
+    assert _verify_gap(after_leap)["records"][2]["revocationRead"] == "OK"
+
+    other = _verify_gap(lambda rs: rs[2].__setitem__("mandateId", "M2"))
+    assert other["ok"] and other["records"][2]["revocationRead"] == "OK"
+
+    default_clock = _verify_gap(lambda rs: rs[1].pop("receivedAtClock"))
+    assert default_clock["ok"] and default_clock["records"][1]["revocation"] == "OK"
+    assert default_clock["records"][2]["revocationRead"] == _LAG
+
+    def only_requester(rs):
+        for key in ("receivedAt", "receivedAtClock", "revocationSeq"):
+            del rs[1][key]
+    partial = _verify_gap(only_requester)
+    assert partial["ok"] and partial["records"][1]["revocation"] == "OK"
+    assert partial["records"][2]["revocationRead"] == "OK"
+
+    def omit(rs):
+        for key in ("requestedBy", "receivedAt", "receivedAtClock", "revocationSeq"):
+            del rs[1][key]
+        del rs[2]["statusAtSubmission"]
+    omitted = _verify_gap(omit)
+    assert omitted["ok"] and omitted["verdict"] == "verified" and omitted["revocationReadsLagging"] == 0
+    assert "revocation" not in omitted["records"][1] and "revocationRead" not in omitted["records"][2]
+    assert verdict_line(omitted) == "VERIFIED"
+
+    def two(rs):
+        extra = copy.deepcopy(rs[1])
+        extra["id"] = "M1-AAA"
+        extra["revocationSeq"] = 2
+        extra["receivedAt"] = "2026-04-01T10:00:01.500Z"
+        rs.insert(2, extra)
+    named = _verify_gap(two)
+    assert named["ok"] and named["revocationReadsLagging"] == 1
+    assert _kinds(named, "execution")[0]["revocationRead"] == _LAG
+
+    def two_exec(rs):
+        extra = copy.deepcopy(rs[2])
+        extra["id"] = "M1-EXEC-2"
+        rs.append(extra)
+    both = _verify_gap(two_exec)
+    assert both["ok"] and both["revocationReadsLagging"] == 2
+    assert all(rec["revocationRead"] == _LAG for rec in _kinds(both, "execution"))
+    assert verdict_line(both) == "VERIFIED (2 revocation reads lag a revocation received earlier)"
+
+
+def test_revocation_receipt_fields_must_be_well_formed():
+    def assert_fail(tweaks, text, on="revocation"):
+        r = _verify_gap(tweaks)
+        assert r["ok"] is False and r["verdict"] == "not_verified"
+        assert verdict_line(r) == "NOT VERIFIED"
+        for rec in _kinds(r, "revocation" if on == "revocation" else "execution"):
+            assert rec["hash"] == "OK" and rec["signature"] == "OK"
+            assert rec[on if on == "revocation" else "revocationRead"] == text
+        if on == "revocation":
+            assert _kinds(r, "execution")[0]["revocationRead"] == "OK"
+
+    assert_fail(lambda rs: rs[1].__setitem__("receivedAtClock", "requester"), 'FAIL (receivedAtClock must be "operator")')
+    assert_fail(lambda rs: rs[1].__setitem__("receivedAt", "2026-04-01T10:00:03.000Z"), "FAIL (receivedAt is after createdAt)")
+    assert_fail(lambda rs: rs[1].__setitem__("receivedAt", "2026-13-01T00:00:00.000Z"), "FAIL (receivedAt is not an ISO 8601 time with an offset)")
+    assert_fail(lambda rs: rs[1].__setitem__("receivedAt", "2023-02-29T00:00:00.000Z"), "FAIL (receivedAt is not an ISO 8601 time with an offset)")
+    assert_fail(lambda rs: rs[1].__setitem__("revocationSeq", True), "FAIL (revocationSeq must be an integer >= 1)")
+    assert_fail(lambda rs: rs[1].__setitem__("requestedBy", ""), "FAIL (requestedBy must be a non-empty string)")
+    assert_fail(lambda rs: rs[1].__setitem__("requestedBy", "did:web:example.org\n"), "FAIL (requestedBy must be a non-empty string)")
+    assert_fail(
+        lambda rs: rs[2]["statusAtSubmission"].pop("readAt"),
+        "FAIL (statusAtSubmission needs readAt and revocationSeq)",
+        on="execution",
+    )
+    assert_fail(lambda rs: rs[2].__setitem__("statusAtSubmission", []), "FAIL (statusAtSubmission must be an object)", on="execution")
+
+    def duplicate(rs):
+        extra = copy.deepcopy(rs[1])
+        extra["id"] = "M1-REVOKE-2"
+        rs.insert(2, extra)
+    dup = _verify_gap(duplicate)
+    assert dup["ok"] is False
+    assert all(rec["revocation"] == "FAIL (duplicate revocationSeq for this mandate)" for rec in _kinds(dup, "revocation"))
+    assert _kinds(dup, "execution")[0]["revocationRead"] == "OK"
+
+
+def test_status_at_submission_is_covered_by_the_hash():
+    d = fx("synthetic-revocation-gap.json")
+    del d["records"][2]["statusAtSubmission"]
+    r = verify_nachweis(d, d["server"])
+    assert r["records"][2]["hash"] == "FAIL" and r["records"][2]["signature"] == "OK"
+    assert "revocationRead" not in r["records"][2] and not r["ok"]
+
+    d = fx("synthetic-revocation-gap.json")
+    del d["records"][1]["receivedAt"]
+    r = verify_nachweis(d, d["server"])
+    assert r["records"][1]["hash"] == "FAIL" and not r["ok"]
+
+
+def test_verdict_line_qualifies_revocation_read_lag():
+    assert verdict_line({"ok": True, "verdict": "verified", "revocationReadsLagging": 1}) == (
+        "VERIFIED (1 revocation read lags a revocation received earlier)"
+    )
+    assert verdict_line({"ok": True, "verdict": "verified_session", "globalLinksNotCheckable": 2, "revocationReadsLagging": 1}) == (
+        "VERIFIED (session chain; 2 global links not checkable in this export; 1 revocation read lags a revocation received earlier)"
+    )
+    assert verdict_line({"ok": False, "verdict": "not_verified", "revocationReadsLagging": 1}) == "NOT VERIFIED"
