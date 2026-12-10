@@ -11,13 +11,13 @@ Two independent implementations of [`../docs/nachweis-format.md`](../docs/nachwe
 
 | `format` | What is checked |
 |---|---|
-| `nachweis/v1` | every record's hash, chain links, server signature, intent hash and agent signature, and the export proof (§3, §4) |
+| `nachweis/v1` | every record's hash, chain links, server signature, intent hash and agent signature, and the export proof (§3, §4). When §2.4 fields are present, their shape and the revocation-read ordering (§3.8) |
 | `merkle-root/v1`, `merkle-checkpoint/v1` | the signature on a daily root or hourly checkpoint (§6) |
 | `merkle-proof/v1`, `merkle-checkpoint-proof/v1` | the signed root or checkpoint inside, and that the record is in its tree (§5). Add `--record-hash` with the record's `hash` from your Nachweis to bind the proof to that record. |
 
 Neither package is published on PyPI or npm yet.
 
-`--server-key` pins our key; after a key rotation, pass the whole ring comma-separated. Get the keys from `GET https://api.prokura.network/v1/public/keys`. Exit codes: `0` verified, including a session export whose only unchecked global links are gaps (`VERIFIED (session chain; …)`), `1` not verified, `2` usage or read error. A gap means the record's `prevHash` names a record this file does not contain and the mandate link in the file is intact. It proves the records and the mandate chain in the file, not that the global chain has no other records. The JSON fields are `verdict` and `globalLinksNotCheckable`.
+`--server-key` pins our key; after a key rotation, pass the whole ring comma-separated. Get the keys from `GET https://api.prokura.network/v1/public/keys`. Exit codes: `0` verified, including a session export whose only unchecked global links are gaps (`VERIFIED (session chain; …)`) and an intact export whose execution records lag a revocation already received (`VERIFIED (N revocation read lags …)`), `1` not verified, `2` usage or read error. A gap means the record's `prevHash` names a record this file does not contain and the mandate link in the file is intact. It proves the records and the mandate chain in the file, not that the global chain has no other records. The JSON fields are `verdict` and `globalLinksNotCheckable`. `revocationRead=LAG` (§3.8) means a revocation's `receivedAt` is before an execution's `statusAtSubmission.readAt` and its `revocationSeq` is above the sequence that read recorded. `ok` stays true. The JSON field is `revocationReadsLagging`. That is a check of values recorded in the file, not a decision about the payment. Records that omit the §2.4 fields are unchanged. A malformed field is exit `1`.
 
 As a library:
 

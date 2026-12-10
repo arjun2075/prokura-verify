@@ -30,6 +30,11 @@ export function canonicalize(value: unknown): string {
 
 const sha256Hex = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 
+/** §2.4: optional receipt and submission fields. A present key is hashed, including null. */
+const OPTIONAL_HASH_FIELDS = [
+  "requestedBy", "receivedAt", "receivedAtClock", "revocationSeq", "statusAtSubmission",
+] as const;
+
 /** §3.2: SHA-256 over RFC 8785 [prevHash, intent, decision, reasons, railRef, createdAt, rest]. */
 export function recordHash(r: NachweisRecord): string {
   const rest: Record<string, unknown> = {};
@@ -40,6 +45,8 @@ export function recordHash(r: NachweisRecord): string {
     rest.mandatePrevHash = r.mandatePrevHash ?? null;
     rest.agentName = r.agentName ?? null;
   }
+  // §2.4 keys are included only when present, so records written before them still match.
+  for (const k of OPTIONAL_HASH_FIELDS) if (Object.hasOwn(r, k)) rest[k] = r[k];
   return sha256Hex(canonicalize([r.prevHash, r.intent, r.decision, r.reasons, r.railRef, r.createdAt, rest]));
 }
 
@@ -189,6 +196,152 @@ const SELF_ASSERTED =
 const EXPORT_PROOF_ABSENT =
   "export has no top-level proof: subject, credential and the other top-level fields are not bound by a signature (§3.7)";
 
+// §2.4 / §3.8. Sequences stay inside a safe integer so both verifiers agree.
+const MAX_SEQ = Number.MAX_SAFE_INTEGER;
+const OFFSET_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|[+-](\d{2}):(\d{2}))$/;
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const RECEIPT_KEYS = ["requestedBy", "receivedAt", "receivedAtClock", "revocationSeq"] as const;
+
+function isSeq(n: unknown, lo: number): n is number {
+  return typeof n === "number" && Number.isFinite(n) && Number.isInteger(n) && n >= lo && n <= MAX_SEQ;
+}
+
+function leap(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+/** Days since 1970-01-01 (Howard Hinnant). year/month/day are a real civil date. */
+function daysFromCivil(year: number, month: number, day: number): number {
+  year -= month <= 2 ? 1 : 0;
+  const era = Math.floor((year >= 0 ? year : year - 399) / 400);
+  const yoe = year - era * 400;
+  const mp = month > 2 ? month - 3 : month + 9;
+  const doy = Math.floor((153 * mp + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+/** §2.4 time as UTC milliseconds, or null. An offset is applied; the text is not ordered as a string. */
+function epochMs(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const m = OFFSET_TIME.exec(value);
+  if (!m) return null;
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+  const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+  const dim = month === 2 && leap(year) ? 29 : MONTH_DAYS[month]!;
+  if (day < 1 || day > dim) return null;
+  const millis = m[7] ? Number(m[7].slice(1).padEnd(3, "0")) : 0;
+  const tz = m[8]!;
+  let offset = 0;
+  if (tz !== "Z") {
+    const offH = Number(m[9]), offM = Number(m[10]);
+    if (offH > 23 || offM > 59) return null;
+    offset = (tz[0] === "+" ? 1 : -1) * (offH * 60 + offM) * 60 * 1000;
+  }
+  const local = daysFromCivil(year, month, day) * 86400000 + ((hour * 60 + minute) * 60 + second) * 1000 + millis;
+  return local - offset;
+}
+
+function requestedByOk(value: unknown): boolean {
+  return typeof value === "string" && value.length >= 1 && value.length <= 512 && [...value].every((ch) => ch.charCodeAt(0) >= 0x20);
+}
+
+function revocationShape(record: NachweisRecord, duplicate: boolean): string {
+  if (Object.hasOwn(record, "requestedBy") && !requestedByOk(record.requestedBy)) {
+    return "FAIL (requestedBy must be a non-empty string)";
+  }
+  if (Object.hasOwn(record, "receivedAt")) {
+    const received = epochMs(record.receivedAt);
+    if (received === null) return "FAIL (receivedAt is not an ISO 8601 time with an offset)";
+    const written = epochMs(record.createdAt);
+    if (written === null) return "FAIL (receivedAt cannot be ordered against createdAt)";
+    if (received > written) return "FAIL (receivedAt is after createdAt)";
+  }
+  if (Object.hasOwn(record, "receivedAtClock") && record.receivedAtClock !== "operator") {
+    return 'FAIL (receivedAtClock must be "operator")';
+  }
+  if (Object.hasOwn(record, "revocationSeq") && !isSeq(record.revocationSeq, 1)) {
+    return "FAIL (revocationSeq must be an integer >= 1)";
+  }
+  if (duplicate) return "FAIL (duplicate revocationSeq for this mandate)";
+  return "OK";
+}
+
+function submissionShape(value: unknown): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "FAIL (statusAtSubmission must be an object)";
+  const status = value as Record<string, unknown>;
+  if (!Object.hasOwn(status, "readAt") || !Object.hasOwn(status, "revocationSeq")) {
+    return "FAIL (statusAtSubmission needs readAt and revocationSeq)";
+  }
+  if (epochMs(status.readAt) === null) return "FAIL (statusAtSubmission.readAt is not an ISO 8601 time with an offset)";
+  if (!isSeq(status.revocationSeq, 0)) return "FAIL (statusAtSubmission.revocationSeq must be an integer >= 0)";
+  return "OK";
+}
+
+/**
+ * §3.8. Shape of optional fields, then LAG when a revocation was received before
+ * an execution's status read and is above the sequence that read recorded.
+ * Returns how many execution records are LAG. LAG does not fail the export.
+ */
+function applyRevocationChecks(records: NachweisRecord[], results: RecordResult[]): number {
+  const seqs = new Map<unknown, number[]>();
+  for (const record of records) {
+    if (record.kind !== "revocation" || !RECEIPT_KEYS.some((k) => Object.hasOwn(record, k))) continue;
+    const mandate = record.mandateId;
+    if (isSeq(record.revocationSeq, 1) && (mandate === null || typeof mandate === "string")) {
+      const list = seqs.get(mandate) ?? [];
+      list.push(record.revocationSeq);
+      seqs.set(mandate, list);
+    }
+  }
+  const usable: NachweisRecord[] = [];
+  records.forEach((record, i) => {
+    if (record.kind === "revocation" && RECEIPT_KEYS.some((k) => Object.hasOwn(record, k))) {
+      const seq = record.revocationSeq;
+      const list = seqs.get(record.mandateId) ?? [];
+      const duplicate = isSeq(seq, 1) && list.filter((s) => s === seq).length > 1;
+      const shape = revocationShape(record, duplicate);
+      results[i]!.revocation = shape;
+      if (shape === "OK" && Object.hasOwn(record, "receivedAt") && Object.hasOwn(record, "revocationSeq")) usable.push(record);
+    }
+    if (record.kind === "execution" && Object.hasOwn(record, "statusAtSubmission")) {
+      results[i]!.revocationRead = submissionShape(record.statusAtSubmission);
+    }
+  });
+  records.forEach((record, i) => {
+    if (results[i]!.revocationRead !== "OK") return;
+    const status = record.statusAtSubmission as Record<string, unknown>;
+    const readAt = epochMs(status.readAt);
+    const seen = status.revocationSeq;
+    const mandate = record.mandateId;
+    if (typeof mandate !== "string" || readAt === null) return;
+    const lagged = usable.filter((rev) => {
+      if (rev.mandateId !== mandate) return false;
+      const got = epochMs(rev.receivedAt);
+      const seq = rev.revocationSeq;
+      return got !== null && isSeq(seq, 1) && isSeq(seen, 0) && got < readAt && seq > seen;
+    });
+    if (lagged.length === 0) return;
+    lagged.sort((a, b) => {
+      const bySeq = (a.revocationSeq as number) - (b.revocationSeq as number);
+      if (bySeq !== 0) return bySeq;
+      const ai = idSort(a.id), bi = idSort(b.id);
+      return ai < bi ? -1 : ai > bi ? 1 : 0;
+    });
+    const rev = lagged[0]!;
+    const rid = typeof rev.id === "string" ? rev.id : "?";
+    results[i]!.revocationRead =
+      `LAG (revocation ${rid} seq ${rev.revocationSeq} receivedAt ${rev.receivedAt} ` +
+      `is before readAt ${status.readAt} and above revocationSeq ${seen})`;
+  });
+  return results.filter((rec) => typeof rec.revocationRead === "string" && rec.revocationRead.startsWith("LAG")).length;
+}
+
+function idSort(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 /** §4: the key that signed a record: the serverKeys window that contains its createdAt, else `server`. */
 export function serverKeyAt(keys: unknown, createdAt: unknown, fallback: string): string {
   if (!Array.isArray(keys) || typeof createdAt !== "string") return fallback;
@@ -223,18 +376,35 @@ export interface Report {
   verdict?: "verified" | "verified_session" | "not_verified";
   /** How many global prevHash links name a record this export does not contain. */
   globalLinksNotCheckable?: number;
+  /** How many execution records record a status read that lags a revocation already received (§3.8). 0 when none. */
+  revocationReadsLagging?: number;
 }
 
 const isFail = (v: unknown) => typeof v === "string" && v.startsWith("FAIL");
 
-/** Plain VERIFIED, the session-chain qualification, or NOT VERIFIED. Both verified forms pass. */
-export function verdictLine(report: { ok?: boolean; verdict?: string; globalLinksNotCheckable?: number }): string {
+function lagClause(n: number): string {
+  const noun = n === 1 ? "read" : "reads";
+  const verb = n === 1 ? "lags" : "lag";
+  return `${n} revocation ${noun} ${verb} a revocation received earlier`;
+}
+
+/** Plain VERIFIED, a session-chain or revocation-read qualification, or NOT VERIFIED. Both verified forms pass. */
+export function verdictLine(report: {
+  ok?: boolean;
+  verdict?: string;
+  globalLinksNotCheckable?: number;
+  revocationReadsLagging?: number;
+}): string {
+  const lags = report.revocationReadsLagging ?? 0;
+  const lag = Number.isInteger(lags) && lags > 0 ? lagClause(lags) : "";
   if (report.verdict === "verified_session") {
     const n = report.globalLinksNotCheckable ?? 0;
     const noun = n === 1 ? "link" : "links";
-    return `VERIFIED (session chain; ${n} global ${noun} not checkable in this export)`;
+    const base = `VERIFIED (session chain; ${n} global ${noun} not checkable in this export`;
+    return lag ? `${base}; ${lag})` : `${base})`;
   }
-  return report.ok ? "VERIFIED" : "NOT VERIFIED";
+  if (report.ok) return lag ? `VERIFIED (${lag})` : "VERIFIED";
+  return "NOT VERIFIED";
 }
 
 export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } = {}): Report {
@@ -318,9 +488,14 @@ export function verifyNachweis(input: unknown, opts: { serverKey?: PinnedKeys } 
       if (subjectId) res.agentIsCredentialSubject = intent.agentId === subjectId ? "OK" : "FAIL";
     }
 
-    if (Object.entries(res).some(([k, v]) => !["id", "kind", "decision"].includes(k) && isFail(v))) failures++;
     results.push(res);
   });
+
+  // §3.8. Counted with the other record failures below, once per record.
+  report.revocationReadsLagging = applyRevocationChecks(records, results);
+  for (const res of results) {
+    if (Object.entries(res).some(([k, v]) => !["id", "kind", "decision"].includes(k) && isFail(v))) failures++;
+  }
 
   // §3.7: a present proof object is OK or FAIL, exactly as before. Missing or null
   // is ABSENT, and that fails the verdict: the binding is not there to check.

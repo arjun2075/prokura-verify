@@ -49,7 +49,7 @@ Verifiers should accept unpadded base64url as well, since the signature bytes ar
 }
 ```
 
-Every field up to `signature` is always present; an empty value is `null` (`reasons` is `[]`).
+Every field up to `signature` is always present; an empty value is `null` (`reasons` is `[]`). The fields in §2.4 are optional. A record that does not carry them omits the keys.
 
 ### 2.1 Intent
 
@@ -86,6 +86,49 @@ A payee is one of two types:
 
 Both carry an optional display `name`. Payments over x402 use the `domain` type: the payee is the domain of the paid resource, and the resource URL goes into `reference.resource` (see [`integrations/x402`](../integrations/x402/README.md)). There is no wallet-address payee type in v1.
 
+### 2.4 Revocation receipt and status at submission
+
+The decision record is unchanged. It shows what the gate recorded when it evaluated. Submission of the instruction to the rail can be later, and a revocation can arrive in between. These fields record that gap. They are optional. Omitting them leaves a record that already verifies as v1. When a key is present it is part of the hash (§3.2), so it is covered by the server signature.
+
+This format does not define a maximum interval between an `allow` and `statusAtSubmission.readAt`, and the verifiers do not check one.
+
+On a `revocation` record:
+
+| Field | Rule |
+|---|---|
+| `requestedBy` | Non-empty string, at most 512 characters, no character below U+0020. The party that requested the revocation. A DID in the same form as `principalId` or `agentId`, when that party has one. |
+| `receivedAt` | When the operator received the revocation. Not `createdAt`: `createdAt` is when this record was written. ISO 8601 with an offset, `YYYY-MM-DDTHH:MM:SS` with an optional fraction of one to three digits, and `Z` or `±HH:MM`. When both this and `createdAt` are in that form, `receivedAt` is at or before `createdAt`. |
+| `receivedAtClock` | Whose clock `receivedAt` uses. The only value in v1 is `"operator"`: the clock of the operator that records the Nachweis and has to enforce the revocation (the recorder). Writers set it. A missing key means `"operator"`. Any other value is not well-formed. |
+| `revocationSeq` | Integer from 1 to 2⁵³−1 inclusive, not a boolean. The operator's sequence number for this revocation on this `mandateId`. Two revocation records in one export with the same `mandateId` and the same `revocationSeq` are not well-formed. The numbers need not be contiguous: an export is a slice. |
+
+On an `execution` record, `statusAtSubmission` is an object, or it is absent. It is the revocation state the operator read when it submitted the instruction to the rail, and the time of that read:
+
+| Field | Rule |
+|---|---|
+| `readAt` | When that read happened, on the operator's clock. The same time form as `receivedAt`. This is the same clock as a revocation's `receivedAt` when `receivedAtClock` is `operator`. |
+| `revocationSeq` | Integer from 0 to 2⁵³−1 inclusive, not a boolean. The sequence of the last revocation applied for this `mandateId` at that read. `0` means none. |
+
+Both keys are required when the object is present. Further keys are hashed with the object; this specification gives meaning only to `readAt` and `revocationSeq`.
+
+```jsonc
+{
+  "kind": "revocation",
+  "requestedBy": "did:web:example.org",
+  "receivedAt": "2026-04-01T10:00:02.000Z",
+  "receivedAtClock": "operator",
+  "revocationSeq": 1,
+  "createdAt": "2026-04-01T10:00:02.500Z"
+}
+```
+
+```jsonc
+{
+  "kind": "execution",
+  "refId": "01M…",
+  "statusAtSubmission": { "readAt": "2026-04-01T10:00:04.000Z", "revocationSeq": 0 }
+}
+```
+
 ## 3. Verification rules
 
 ### 3.1 Genesis
@@ -98,7 +141,7 @@ The first record of the global chain has `prevHash` = 64 zeros. The first record
 hash = hex(SHA-256(JCS([prevHash, intent, decision, reasons, railRef, createdAt, rest])))
 ```
 
-`rest` is an object with exactly these keys: `id, kind, refId, mandateId, agentId, principalId, intentHash, stepUp, gateState, rail, railStatus, amount, currency, payee`. For a record with `v: 2`, `rest` also contains `v: 2`, `mandateSeq`, `mandatePrevHash` and `agentName` (`null` when absent). A record without `v` is hashed without those four keys, so records written before version 2 still verify. JCS sorts the keys, so their order above does not matter.
+`rest` is an object with exactly these keys: `id, kind, refId, mandateId, agentId, principalId, intentHash, stepUp, gateState, rail, railStatus, amount, currency, payee`. For a record with `v: 2`, `rest` also contains `v: 2`, `mandateSeq`, `mandatePrevHash` and `agentName` (`null` when absent). A record without `v` is hashed without those four keys, so records written before version 2 still verify. When a record carries any of `requestedBy`, `receivedAt`, `receivedAtClock`, `revocationSeq` or `statusAtSubmission` (§2.4), `rest` contains those keys too, including when the value is `null`. A key that is absent is left out, so records written before §2.4 still hash the same. JCS sorts the keys, so their order above does not matter.
 
 ### 3.3 Chain links
 
@@ -148,6 +191,33 @@ over the whole intent object as stored in the record, **including** `agentSignat
 `proof.signature = sig` by `server` over `JCS(export without "proof")`, and `proof.verificationMethod` equals `server`. Every top-level field except `proof` is covered, so nothing may be added to a signed export.
 
 Verifiers report that check as `exportProof`. `OK` means the signature verifies and `verificationMethod` is the server key. `FAIL` means a proof is present and does not verify. When the top-level `proof` is missing or null, the result is `exportProof: "ABSENT"` and a warning, and the export verdict is not ok, even if every record check passed: without the proof, `subject`, `credential` and the other top-level fields are not bound. `ABSENT` is not `OK` and not `FAIL`. The record checks still run and are reported on their own. A bare list of records is not an export and has no export proof. This is the export's signature only; it does not verify the credential's own proof (§7).
+
+### 3.8 Revocation receipt and status at submission
+
+These checks run only when the §2.4 keys are present. A record that omits them has no `revocation` or `revocationRead` result.
+
+On a `revocation` record that carries any of `requestedBy`, `receivedAt`, `receivedAtClock` or `revocationSeq`, the result is `revocation`:
+
+- `OK` when every one of those keys that is present follows §2.4.
+- `FAIL (...)` when one does not. The first failure in that order is the one reported: `requestedBy`, then `receivedAt` (including `receivedAt` after `createdAt`, and a `createdAt` that is not in the §2.4 time form), then `receivedAtClock`, then `revocationSeq`, then a duplicate `revocationSeq` for the same `mandateId` in this export.
+
+On an `execution` record that carries `statusAtSubmission`, the result is `revocationRead`. The object is `FAIL (...)` when it is not an object, when `readAt` or `revocationSeq` is missing, or when either value breaks §2.4. Otherwise the ordering below decides `OK` or `LAG`.
+
+A `FAIL` here is a failed check. `ok` is false and `verdict` is `not_verified`. Hash and signature are reported on their own: a record can show `hash=OK` and `signature=OK` together with `revocation=FAIL` or `revocationRead=FAIL`.
+
+Ordering uses an execution whose `statusAtSubmission` is well-formed, and revocation records in the same export that are themselves `revocation=OK`, carry both `receivedAt` and `revocationSeq`, use the operator clock (the key absent or `"operator"`), and have the same string `mandateId`. If any such revocation has `receivedAt` strictly before `statusAtSubmission.readAt` and `revocationSeq` strictly greater than `statusAtSubmission.revocationSeq`, then:
+
+```text
+revocationRead = LAG (revocation <id> seq <n> receivedAt <t> is before readAt <t> and above revocationSeq <seen>)
+```
+
+`<id>`, `<n>` and `<t>` are taken from the qualifying revocation with the smallest `revocationSeq`, then the lexicographically smaller string `id` (`?` when `id` is not a string). Otherwise `revocationRead` is `OK`.
+
+`LAG` is not a failed integrity check. When every hash, signature, link and well-formedness check passed, `ok` stays true. The text verdict is `VERIFIED (N revocation read lags a revocation received earlier)`, with `read`/`lags` when N is 1 and `reads`/`lag` otherwise. When the export is also a session slice (§3.3), that clause is added after the session-chain clause, in the same parentheses. The JSON report has `revocationReadsLagging`, including `0`. The text line shows `revocationRead=LAG`, in the same way a session export shows `link=GAP`.
+
+`LAG` means those recorded values say the revocation was received, on the operator clock, before this status read, and the sequence recorded at submission does not include it. It does not mean the signature failed. It does not mean the rail accepted or rejected the instruction, that the operator's clock is right, or that the revocation was effective. A revocation of a different `mandateId`, including a parent mandate, is not compared. A revocation without `receivedAt` or without `revocationSeq` is not compared. Equal timestamps are not `LAG`. A revocation received after the read is not `LAG`. No maximum interval between the decision and the read is defined or checked.
+
+Times are compared as instants. An offset is applied; the strings are not compared as text. A date that is not a real civil day (for example month 13, or 29 February in a year that is not a leap year) is not a §2.4 time.
 
 ## 4. Server keys and rotation
 
@@ -233,6 +303,7 @@ To check it:
 | `agentSignature` | §3.6 |
 | `agentIsCredentialSubject` | §3.6 |
 | `exportProof`, `serverKey`, `serverKeys` | §3.7, §4 |
+| `revocation`, `revocationRead` | §3.8, only when the §2.4 fields are present |
 | roots and checkpoints | §6 |
 | inclusion proofs | §5 |
 
@@ -240,15 +311,19 @@ A missing or null top-level export proof is `exportProof: "ABSENT"` and the expo
 
 A global link reported as `GAP` is not a failure. When every hash, signature and mandate link passes and the only non-passing global links are these gaps, `ok` stays true and `verdict` is `verified_session`, with `globalLinksNotCheckable` set to how many. The text verdict is `VERIFIED (session chain; N global links not checkable in this export)`. That proves the records and the mandate chain in the file. It does not prove that no other records exist on the global chain. A contiguous slice has no `GAP`: `verdict` is `verified` and the text is `VERIFIED`. Exit code `0` covers both. `not_verified` (exit `1`) is unchanged for a real link break, a broken mandate link, or any hash or signature failure.
 
+`revocationRead` reported as `LAG` is not a failure either (§3.8). The records are intact. The recorded `receivedAt` is before the execution's `statusAtSubmission.readAt`, and the revocation's sequence is above the sequence that read recorded. `ok` stays true, `revocationReadsLagging` counts those execution records, and the text verdict gains `N revocation read lags a revocation received earlier` (see §3.8 for the session-chain combination and the singular). Exit code `0` still covers it. A malformed §2.4 field is `FAIL` and is `not_verified`. `LAG` does not prove that the rail could still have stopped the payment, or that it could not.
+
 They do not:
 
 - **Verify the credential's own proof** (`DataIntegrityProof`, `eddsa-rdfc-2022`). That needs RDF Dataset Canonicalization; use a Verifiable Credentials library. Demo mandates are granted with `grantedBy.method: "demo-unsigned"`.
-- **Check revocation** against the credential's Bitstring Status List. That needs the network.
+- **Check revocation** against the credential's Bitstring Status List. That needs the network. §3.8 checks the shape of optional receipt and submission fields, and one ordering among values recorded in the file. It does not fetch a status list, re-run the gate, or decide whether a cancellation reached the rail in time.
 - **Re-run the gate** on the recorded `gateState`, or verify the passkey assertions in approval and rejection records.
 
 Our core verifier checks the credential proof, re-runs the gate on every recorded decision, verifies the passkey assertions, and checks revocation when it is given the status list. A record that passes the checks in this repository is intact and was signed by us; that is not the same as re-validating the decision.
 
 A synthetic vector of a recorded parent-revocation cascade is in [`fixtures/synthetic-parent-revocation.json`](../fixtures/synthetic-parent-revocation.json): an otherwise-valid, unexpired child payment is `allow`, then a `revocation` record is written for its parent, then the same child is `deny` with `MANDATE_REVOKED`. As above, the verifiers in this repository check that those records are intact and signed; they do not re-run the gate or check status lists.
+
+[`fixtures/synthetic-revocation-gap.json`](../fixtures/synthetic-revocation-gap.json) is a throwaway-key vector of a revocation that arrives after `allow` and before execution. The revocation's `receivedAt` is before the execution's `statusAtSubmission.readAt`, and the execution records `revocationSeq` 0. Both verifiers report `revocationRead=LAG` with `ok` true. That is the recorded ordering in §3.8. It is not a status-list check and it is not a decision about the payment.
 
 ## 8. Resolving a `receipt_id` (VAR/1, `profile: "nachweis/v1"`)
 

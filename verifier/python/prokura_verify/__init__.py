@@ -46,6 +46,12 @@ RECORD_FIELDS = [
     "stepUp", "gateState", "rail", "railStatus", "amount", "currency", "payee",
 ]
 
+# §2.4: optional receipt and submission fields. A present key is hashed, including
+# null. An absent key is left out, so records written before these fields still match.
+_OPTIONAL_HASH_FIELDS = (
+    "requestedBy", "receivedAt", "receivedAtClock", "revocationSeq", "statusAtSubmission",
+)
+
 
 # ---------------------------------------------------------------------------
 # RFC 8785 (JSON Canonicalization Scheme)
@@ -141,7 +147,8 @@ def record_hash(record: Dict[str, Any]) -> str:
     [prevHash, intent, decision, reasons, railRef, createdAt, remaining-fields].
     Version 2 records add v, mandateSeq, mandatePrevHash and agentName to the
     remaining fields. A field missing from a v1 record is left out (as JavaScript
-    drops `undefined`); the v2 fields are null when missing."""
+    drops `undefined`); the v2 fields are null when missing. §2.4 keys are included
+    only when present on the record."""
     rest = {k: record[k] for k in RECORD_FIELDS if k in record}
     v = record.get("v")
     if v == 2 and not isinstance(v, bool):
@@ -149,6 +156,9 @@ def record_hash(record: Dict[str, Any]) -> str:
         rest["mandateSeq"] = record.get("mandateSeq")
         rest["mandatePrevHash"] = record.get("mandatePrevHash")
         rest["agentName"] = record.get("agentName")
+    for k in _OPTIONAL_HASH_FIELDS:
+        if k in record:
+            rest[k] = record[k]
     arr = [
         record.get("prevHash"),
         record.get("intent"),
@@ -376,6 +386,169 @@ def _parse_time(s: Any) -> Optional[float]:
         return None
 
 
+# §2.4 / §3.8. Integer sequences fit in a IEEE-754 safe integer so both verifiers agree.
+_MAX_SEQ = 2**53 - 1
+_OFFSET_TIME = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|[+-](\d{2}):(\d{2}))$"
+)
+_MONTH_DAYS = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+_RECEIPT_KEYS = ("requestedBy", "receivedAt", "receivedAtClock", "revocationSeq")
+
+
+def _is_seq(n: Any, lo: int) -> bool:
+    """A JSON integer in [lo, 2^53-1]. Integral floats are accepted so 1 and 1.0 agree with JavaScript."""
+    if isinstance(n, bool) or not isinstance(n, (int, float)):
+        return False
+    if isinstance(n, float):
+        if not math.isfinite(n) or n != math.trunc(n):
+            return False
+        n = int(n)
+    return lo <= n <= _MAX_SEQ
+
+
+def _leap(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def _days_from_civil(year: int, month: int, day: int) -> int:
+    """Days since 1970-01-01 (Howard Hinnant). year/month/day are a real civil date."""
+    year -= 1 if month <= 2 else 0
+    era = (year if year >= 0 else year - 399) // 400
+    yoe = year - era * 400
+    mp = month - 3 if month > 2 else month + 9
+    doy = (153 * mp + 2) // 5 + day - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+
+
+def _epoch_ms(value: Any) -> Optional[int]:
+    """§2.4 time as UTC milliseconds, or None. An offset is applied; the text is not ordered as a string."""
+    if not isinstance(value, str):
+        return None
+    m = _OFFSET_TIME.match(value)
+    if not m:
+        return None
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hour, minute, second = int(m.group(4)), int(m.group(5)), int(m.group(6))
+    if not 1 <= month <= 12 or not 0 <= hour <= 23 or not 0 <= minute <= 59 or not 0 <= second <= 59:
+        return None
+    dim = 29 if month == 2 and _leap(year) else _MONTH_DAYS[month]
+    if not 1 <= day <= dim:
+        return None
+    frac = m.group(7)
+    millis = int(frac[1:].ljust(3, "0")) if frac else 0
+    tz = m.group(8)
+    if tz == "Z":
+        offset = 0
+    else:
+        off_h, off_m = int(m.group(9)), int(m.group(10))
+        if off_h > 23 or off_m > 59:
+            return None
+        offset = (1 if tz[0] == "+" else -1) * (off_h * 60 + off_m) * 60 * 1000
+    local = _days_from_civil(year, month, day) * 86400000 + ((hour * 60 + minute) * 60 + second) * 1000 + millis
+    return local - offset
+
+
+def _requested_by_ok(value: Any) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= 512 and all(ord(ch) >= 0x20 for ch in value)
+
+
+def _revocation_shape(record: Dict[str, Any], duplicate: bool) -> str:
+    if "requestedBy" in record and not _requested_by_ok(record.get("requestedBy")):
+        return "FAIL (requestedBy must be a non-empty string)"
+    if "receivedAt" in record:
+        received = _epoch_ms(record.get("receivedAt"))
+        if received is None:
+            return "FAIL (receivedAt is not an ISO 8601 time with an offset)"
+        written = _epoch_ms(record.get("createdAt"))
+        if written is None:
+            return "FAIL (receivedAt cannot be ordered against createdAt)"
+        if received > written:
+            return "FAIL (receivedAt is after createdAt)"
+    if "receivedAtClock" in record and record.get("receivedAtClock") != "operator":
+        return 'FAIL (receivedAtClock must be "operator")'
+    if "revocationSeq" in record and not _is_seq(record.get("revocationSeq"), 1):
+        return "FAIL (revocationSeq must be an integer >= 1)"
+    if duplicate:
+        return "FAIL (duplicate revocationSeq for this mandate)"
+    return "OK"
+
+
+def _submission_shape(value: Any) -> str:
+    if not isinstance(value, dict):
+        return "FAIL (statusAtSubmission must be an object)"
+    if "readAt" not in value or "revocationSeq" not in value:
+        return "FAIL (statusAtSubmission needs readAt and revocationSeq)"
+    if _epoch_ms(value.get("readAt")) is None:
+        return "FAIL (statusAtSubmission.readAt is not an ISO 8601 time with an offset)"
+    if not _is_seq(value.get("revocationSeq"), 0):
+        return "FAIL (statusAtSubmission.revocationSeq must be an integer >= 0)"
+    return "OK"
+
+
+def _id_sort(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _apply_revocation_checks(records: Sequence[Any], results: List[Dict[str, Any]]) -> int:
+    """§3.8. Shape of optional fields, then LAG when a revocation was received before
+    an execution's status read and is above the sequence that read recorded.
+    Returns how many execution records are LAG. LAG does not fail the export."""
+    seqs: Dict[Any, List[Any]] = {}
+    for record in records:
+        if not isinstance(record, dict) or record.get("kind") != "revocation":
+            continue
+        if not any(k in record for k in _RECEIPT_KEYS):
+            continue
+        seq = record.get("revocationSeq")
+        mandate = record.get("mandateId")
+        if _is_seq(seq, 1) and (mandate is None or isinstance(mandate, str)):
+            seqs.setdefault(mandate, []).append(seq)
+    usable: List[Dict[str, Any]] = []
+    for i, record in enumerate(records):
+        if not isinstance(record, dict):
+            continue
+        if record.get("kind") == "revocation" and any(k in record for k in _RECEIPT_KEYS):
+            seq = record.get("revocationSeq")
+            mandate = record.get("mandateId")
+            duplicate = bool(_is_seq(seq, 1) and seqs.get(mandate, []).count(seq) > 1)
+            shape = _revocation_shape(record, duplicate)
+            results[i]["revocation"] = shape
+            if shape == "OK" and "receivedAt" in record and "revocationSeq" in record:
+                usable.append(record)
+        if record.get("kind") == "execution" and "statusAtSubmission" in record:
+            results[i]["revocationRead"] = _submission_shape(record.get("statusAtSubmission"))
+    for i, record in enumerate(records):
+        if not isinstance(record, dict) or results[i].get("revocationRead") != "OK":
+            continue
+        status = record["statusAtSubmission"]
+        read_at = _epoch_ms(status.get("readAt"))
+        seen = status.get("revocationSeq")
+        mandate = record.get("mandateId")
+        if not isinstance(mandate, str) or read_at is None:
+            continue
+        lagged = []
+        for rev in usable:
+            if rev.get("mandateId") != mandate:
+                continue
+            got = _epoch_ms(rev.get("receivedAt"))
+            seq = rev.get("revocationSeq")
+            if got is None or not _is_seq(seq, 1) or not _is_seq(seen, 0):
+                continue
+            if got < read_at and seq > seen:
+                lagged.append(rev)
+        if not lagged:
+            continue
+        lagged.sort(key=lambda rev: (int(rev.get("revocationSeq")), _id_sort(rev.get("id"))))
+        rev = lagged[0]
+        rid = rev.get("id") if isinstance(rev.get("id"), str) else "?"
+        results[i]["revocationRead"] = (
+            f"LAG (revocation {rid} seq {int(rev.get('revocationSeq'))} receivedAt {rev.get('receivedAt')} "
+            f"is before readAt {status.get('readAt')} and above revocationSeq {int(seen)})"
+        )
+    return sum(1 for rec in results if str(rec.get("revocationRead", "")).startswith("LAG"))
+
+
 def server_key_at(keys: Any, created_at: Any, fallback: str) -> str:
     """§4: the key that signed a record: the serverKeys window containing its createdAt, else `server`."""
     t = _parse_time(created_at)
@@ -414,6 +587,12 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
     stays verdict "verified". A prevHash that names a record in the file but is
     not the preceding one, a broken mandate link, and any hash or signature
     failure stay verdict "not_verified".
+
+    Optional §2.4 fields are accepted when absent. When present, a revocation
+    record is checked as "revocation" and an execution's statusAtSubmission as
+    "revocationRead" (§3.8). A revocation received before that read and above the
+    sequence it recorded is "LAG". LAG does not fail ok. revocationReadsLagging
+    counts those execution records.
     """
     warnings: List[str] = []
     # A bare list is not an export: it has no proof slot. Only a JSON object can be ABSENT.
@@ -528,9 +707,13 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
             if subject_id:
                 res["agentIsCredentialSubject"] = "OK" if intent["agentId"] == subject_id else "FAIL"
 
+        results.append(res)
+
+    # §3.8. Counted with the other record failures below, once per record.
+    report["revocationReadsLagging"] = _apply_revocation_checks(records, results)
+    for res in results:
         if any(str(v).startswith("FAIL") for k, v in res.items() if k not in ("id", "kind", "decision")):
             failures += 1
-        results.append(res)
 
     report["records"] = results
 

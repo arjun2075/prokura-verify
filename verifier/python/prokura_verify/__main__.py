@@ -8,17 +8,30 @@ import sys
 from . import verify_any
 
 
-def verdict_line(report: dict) -> str:
-    """Plain VERIFIED, the session-chain qualification, or NOT VERIFIED.
+def _lag_clause(n: int) -> str:
+    noun = "read" if n == 1 else "reads"
+    verb = "lags" if n == 1 else "lag"
+    return f"{n} revocation {noun} {verb} a revocation received earlier"
 
-    Both verified forms are a passing result. The qualification counts global
-    prevHash links whose target is not in this file.
+
+def verdict_line(report: dict) -> str:
+    """Plain VERIFIED, a session-chain or revocation-read qualification, or NOT VERIFIED.
+
+    Both verified forms are a passing result. The session qualification counts
+    global prevHash links whose target is not in this file. The revocation-read
+    qualification (§3.8) counts execution records whose recorded status read lags
+    a revocation already received. That clause does not change ok.
     """
+    lags = report.get("revocationReadsLagging") or 0
+    lag = _lag_clause(lags) if isinstance(lags, int) and not isinstance(lags, bool) and lags > 0 else ""
     if report.get("verdict") == "verified_session":
         n = report.get("globalLinksNotCheckable") or 0
         noun = "link" if n == 1 else "links"
-        return f"VERIFIED (session chain; {n} global {noun} not checkable in this export)"
-    return "VERIFIED" if report["ok"] else "NOT VERIFIED"
+        base = f"VERIFIED (session chain; {n} global {noun} not checkable in this export"
+        return f"{base}; {lag})" if lag else base + ")"
+    if report.get("ok"):
+        return f"VERIFIED ({lag})" if lag else "VERIFIED"
+    return "NOT VERIFIED"
 
 
 def main(argv=None) -> int:
