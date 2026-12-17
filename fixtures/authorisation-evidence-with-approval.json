@@ -1,0 +1,232 @@
+{
+  "format": "authorisation-evidence/v1",
+  "record": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "pay",
+    "refId": null,
+    "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+    "agentId": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+    "principalId": "did:web:example.test",
+    "intent": {
+      "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+      "agentId": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+      "amount": "12.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.test"
+      },
+      "purpose": "saas_renewal",
+      "reference": {},
+      "rail": "mollie",
+      "protocol": "mcp",
+      "nonce": "abcdefghijklmnop",
+      "createdAt": "2026-06-15T10:00:00.000Z",
+      "agentSignature": "ZFl1X2qS9k61WDRAoLLr7MP23_F0jeuDoXOdjCWU3I0OKEDP7BXAqosvuTz7_DpJf7B9ggxjfa9S0uRwNecXBQ=="
+    },
+    "intentHash": "sha256:334f4d444b00ae7487c27df1c96163195f4c8be9b2b3258a10c8fe052ffd948f",
+    "decision": "step_up",
+    "reasons": [
+      "FOUR_EYES_REQUIRED"
+    ],
+    "stepUp": null,
+    "gateState": null,
+    "rail": "mollie",
+    "railRef": null,
+    "railStatus": null,
+    "amount": "12.00",
+    "currency": "EUR",
+    "payee": {
+      "type": "domain",
+      "value": "example.test"
+    },
+    "createdAt": "2026-06-15T10:00:01.000Z",
+    "v": 2,
+    "mandateSeq": 1,
+    "mandatePrevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "agentName": null,
+    "hash": "ceb9ae0afcfb0bc68b4604181b024d8413069bb2df5e9b5b1b9e5812b3e65371",
+    "signature": "1x-V2U5t7zg-bvzy9tqxHoDHUyORAP8d0TOCOQLOBcROc93JCjHdN2RUPbrnO1gxcEa-pxIYjWZ67z0VJrGrDA=="
+  },
+  "approval": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FB3",
+    "prevHash": "ceb9ae0afcfb0bc68b4604181b024d8413069bb2df5e9b5b1b9e5812b3e65371",
+    "kind": "approval",
+    "refId": "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+    "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+    "agentId": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+    "principalId": "did:web:example.test",
+    "intent": {
+      "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+      "agentId": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+      "amount": "12.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.test"
+      },
+      "purpose": "saas_renewal",
+      "reference": {},
+      "rail": "mollie",
+      "protocol": "mcp",
+      "nonce": "abcdefghijklmnop",
+      "createdAt": "2026-06-15T10:00:00.000Z",
+      "agentSignature": "ZFl1X2qS9k61WDRAoLLr7MP23_F0jeuDoXOdjCWU3I0OKEDP7BXAqosvuTz7_DpJf7B9ggxjfa9S0uRwNecXBQ=="
+    },
+    "intentHash": "sha256:334f4d444b00ae7487c27df1c96163195f4c8be9b2b3258a10c8fe052ffd948f",
+    "decision": "allow",
+    "reasons": [
+      "OK"
+    ],
+    "stepUp": null,
+    "gateState": null,
+    "rail": "mollie",
+    "railRef": null,
+    "railStatus": null,
+    "amount": "12.00",
+    "currency": "EUR",
+    "payee": {
+      "type": "domain",
+      "value": "example.test"
+    },
+    "createdAt": "2026-06-15T10:04:00.000Z",
+    "v": 2,
+    "mandateSeq": 2,
+    "mandatePrevHash": "ceb9ae0afcfb0bc68b4604181b024d8413069bb2df5e9b5b1b9e5812b3e65371",
+    "agentName": null,
+    "hash": "80ee194e10a40bad315697745c36090c9225a92780b36b7bfffd16f9e11517e1",
+    "signature": "inFRX-PxkVA63KdicYdIN-JNJ7-LJ9OAgCIouy9001ADmIypdEtg86t2HQT1iOQ4LTsO_y8qhKmTi1l0hipsDA=="
+  },
+  "credential": {
+    "@context": [
+      "https://www.w3.org/ns/credentials/v2",
+      "https://prokura.network/ns/v1"
+    ],
+    "id": "urn:ulid:01ARZ3NDEKTSV4RRFFQ69G5FAX",
+    "type": [
+      "VerifiableCredential",
+      "AgentAuthorityCredential"
+    ],
+    "issuer": "did:web:example.test",
+    "validFrom": "2026-01-01T00:00:00.000Z",
+    "validUntil": "2026-12-31T00:00:00.000Z",
+    "credentialSubject": {
+      "id": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+      "principal": {
+        "id": "did:web:example.test",
+        "legalName": "Example GmbH"
+      },
+      "scope": {
+        "currency": "EUR",
+        "capPerTx": 2500,
+        "purposes": [
+          "saas_renewal"
+        ]
+      }
+    },
+    "proof": {
+      "type": "DataIntegrityProof",
+      "cryptosuite": "eddsa-rdfc-2022",
+      "verificationMethod": "did:web:example.test#key-1",
+      "proofPurpose": "assertionMethod",
+      "proofValue": "znotchecked",
+      "created": "2026-06-15T09:00:00Z"
+    }
+  },
+  "chain": {
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hash": "ceb9ae0afcfb0bc68b4604181b024d8413069bb2df5e9b5b1b9e5812b3e65371",
+    "mandateSeq": 1,
+    "mandatePrevHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "dailyRoot": null,
+  "serverKey": "did:key:z6MkjtBK3HYBUhJUuqzMW463eiC1GnVSpsyBjZRTSBYBSRvA",
+  "view": {
+    "en": {
+      "title": "Payment authorisation evidence",
+      "footer": "This page is a readable view; the signed record is the evidence.",
+      "status": "verifies",
+      "mandate": {
+        "issuer": "did:web:example.test",
+        "caps": "not re-derived",
+        "payees": "not re-derived",
+        "purposes": "not re-derived",
+        "fourEyes": "not re-derived",
+        "validity": "not re-derived"
+      },
+      "intent": {
+        "agent": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+        "payee": "domain example.test",
+        "amount": "12.00 EUR",
+        "purpose": "saas_renewal",
+        "reasonLabel": "",
+        "reason": "",
+        "po": "",
+        "invoice": "not re-derived"
+      },
+      "decision": {
+        "outcome": "not re-derived",
+        "reasons": [
+          {
+            "words": "not re-derived",
+            "code": "OK"
+          }
+        ]
+      },
+      "approver": null,
+      "timestamps": {
+        "createdAt": "not re-derived"
+      },
+      "recordHash": "ceb9ae0afcfb0bc68b4604181b024d8413069bb2df5e9b5b1b9e5812b3e65371",
+      "chainPosition": "Record 1 of this mandate. Previous record 0000000000000000000000000000000000000000000000000000000000000000. Chain previous 0000000000000000000000000000000000000000000000000000000000000000.",
+      "dailyRoot": "No signed daily root covers this record.",
+      "verify": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkjtBK3HYBUhJUuqzMW463eiC1GnVSpsyBjZRTSBYBSRvA"
+    },
+    "de": {
+      "title": "Nachweis der Zahlungsfreigabe",
+      "footer": "Diese Seite ist eine Leseansicht; der signierte Datensatz ist der Beleg.",
+      "status": "l\u00e4sst sich pr\u00fcfen",
+      "mandate": {
+        "issuer": "did:web:example.test",
+        "caps": "not re-derived",
+        "payees": "not re-derived",
+        "purposes": "not re-derived",
+        "fourEyes": "not re-derived",
+        "validity": "not re-derived"
+      },
+      "intent": {
+        "agent": "did:key:z6Mkka7WZSKj7Ds8oFfNMmGgPbmtYcwAWP4Nwa91mihNcd4i",
+        "payee": "domain example.test",
+        "amount": "12.00 EUR",
+        "purpose": "saas_renewal",
+        "reasonLabel": "",
+        "reason": "",
+        "po": "",
+        "invoice": "not re-derived"
+      },
+      "decision": {
+        "outcome": "not re-derived",
+        "reasons": [
+          {
+            "words": "not re-derived",
+            "code": "OK"
+          }
+        ]
+      },
+      "approver": null,
+      "timestamps": {
+        "createdAt": "not re-derived"
+      },
+      "recordHash": "ceb9ae0afcfb0bc68b4604181b024d8413069bb2df5e9b5b1b9e5812b3e65371",
+      "chainPosition": "Datensatz 1 dieser Vollmacht. Vorheriger Datensatz 0000000000000000000000000000000000000000000000000000000000000000. Ketten-Vorg\u00e4nger 0000000000000000000000000000000000000000000000000000000000000000.",
+      "dailyRoot": "Kein signiertes Tages-Root deckt diesen Datensatz ab.",
+      "verify": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkjtBK3HYBUhJUuqzMW463eiC1GnVSpsyBjZRTSBYBSRvA"
+    }
+  },
+  "verification": {
+    "valid": true,
+    "errors": [],
+    "statement": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkjtBK3HYBUhJUuqzMW463eiC1GnVSpsyBjZRTSBYBSRvA"
+  }
+}

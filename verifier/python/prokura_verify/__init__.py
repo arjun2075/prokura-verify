@@ -1,5 +1,5 @@
-"""Offline verifier for Prokura Nachweis exports, signed daily roots, hourly
-checkpoints and Merkle inclusion proofs.
+"""Offline verifier for Prokura Nachweis exports, payment authorisation evidence,
+signed daily roots, hourly checkpoints and Merkle inclusion proofs.
 
 Every rule is specified in docs/nachweis-format.md; section numbers in the
 comments below (§n) refer to that document.
@@ -33,6 +33,7 @@ __all__ = [
     "verify_nachweis",
     "verify_root",
     "verify_proof",
+    "verify_authorisation_evidence",
     "verify_any",
     "RECEIPT_PROFILE",
     "resolve_receipt",
@@ -852,9 +853,355 @@ def verify_proof(doc: Dict[str, Any], server_key: PinnedKeys = None, record_hash
     return report
 
 
+_VIEW_TITLE = {"en": "Payment authorisation evidence", "de": "Nachweis der Zahlungsfreigabe"}
+_VIEW_FOOTER = {
+    "en": "This page is a readable view; the signed record is the evidence.",
+    "de": "Diese Seite ist eine Leseansicht; der signierte Datensatz ist der Beleg.",
+}
+_VIEW_ABSENT = "view is absent; the signed record is the evidence"
+_NO_DECISION = object()
+
+
+def _nested_fail(prefix: str, result: str) -> str:
+    if result == "FAIL":
+        return f"FAIL ({prefix})"
+    if result.startswith("FAIL (") and result.endswith(")"):
+        return f"FAIL ({prefix}: {result[6:-1]})"
+    return f"FAIL ({prefix})"
+
+
+def _as_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return str(value)
+    return ""
+
+
+def _json_or_null(record: Dict[str, Any], key: str) -> Any:
+    return record[key] if key in record else None
+
+
+def _evidence_record(record: Dict[str, Any], server: Optional[str], pinned: Optional[Set[str]],
+                     subject_id: Optional[str], decision_id: Any = _NO_DECISION) -> Dict[str, Any]:
+    """§9.2: one evidence record inside an authorisation-evidence document."""
+    res: Dict[str, Any] = {
+        "id": _json_or_null(record, "id"),
+        "kind": _json_or_null(record, "kind"),
+        "decision": _json_or_null(record, "decision"),
+    }
+    try:
+        res["hash"] = "OK" if record_hash(record) == record.get("hash") else "FAIL"
+    except ValueError as exc:
+        res["hash"] = f"FAIL ({exc})"
+    if not server:
+        res["signature"] = "FAIL (no server key)"
+    elif pinned and server not in pinned:
+        res["signature"] = f"FAIL (signed by {server}, which is not pinned)"
+    else:
+        pub = _key_bytes(server)
+        stored = record.get("hash")
+        raw = bytes.fromhex(stored) if isinstance(stored, str) and _HEX64.match(stored) else None
+        res["signature"] = "OK" if pub and raw and ed25519_ok(pub, record.get("signature"), raw) else "FAIL"
+    intent = record.get("intent")
+    intent_obj = isinstance(intent, dict)
+    if intent_obj and "intentHash" in record:
+        res["intentHash"] = "OK" if intent_hash(intent) == record.get("intentHash") else "FAIL"
+    if intent_obj and intent.get("agentSignature") and intent.get("agentId"):
+        unsigned = {k: v for k, v in intent.items() if k != "agentSignature"}
+        try:
+            ok = ed25519_ok(did_key_to_ed25519(str(intent["agentId"])), intent.get("agentSignature"),
+                            canonicalize(unsigned).encode("utf-8"))
+            res["agentSignature"] = "OK" if ok else "FAIL"
+        except ValueError:
+            res["agentSignature"] = "UNSUPPORTED (agentId is not an Ed25519 did:key)"
+        if subject_id:
+            res["agentIsCredentialSubject"] = "OK" if intent.get("agentId") == subject_id else "FAIL"
+    if decision_id is not _NO_DECISION:
+        ref = _json_or_null(record, "refId")
+        res["refId"] = "OK" if ref == decision_id else "FAIL (approval does not refer to this decision)"
+    return res
+
+
+def _chain_result(record: Dict[str, Any], chain: Any) -> str:
+    """§9.2: the chain object against the record. The predecessor itself is not in the file."""
+    if not isinstance(chain, dict):
+        return "FAIL (chain is not an object)"
+
+    def field(key: str) -> Any:
+        return chain[key] if key in chain else None
+
+    prev = _json_or_null(record, "prevHash")
+    hashed = _json_or_null(record, "hash")
+    seq = _json_or_null(record, "mandateSeq")
+    mprev = _json_or_null(record, "mandatePrevHash")
+    if field("prevHash") != prev:
+        return "FAIL (chain.prevHash does not match the record)"
+    if field("hash") != hashed:
+        return "FAIL (chain.hash does not match the record)"
+    version = record.get("v")
+    v2 = version == 2 and not isinstance(version, bool)
+    if not v2:
+        if field("mandateSeq") is not None:
+            return "FAIL (chain.mandateSeq is set on a hash version 1 record)"
+        if field("mandatePrevHash") is not None:
+            return "FAIL (chain.mandatePrevHash is set on a hash version 1 record)"
+    else:
+        if field("mandateSeq") != seq:
+            return "FAIL (chain.mandateSeq does not match the record)"
+        if field("mandatePrevHash") != mprev:
+            return "FAIL (chain.mandatePrevHash does not match the record)"
+        if isinstance(seq, int) and not isinstance(seq, bool) and seq == 1 and mprev != GENESIS:
+            return "FAIL (first record of a mandate must link to genesis)"
+    stored_prev = field("prevHash")
+    if not isinstance(stored_prev, str) or not _HEX64.match(stored_prev):
+        return "FAIL (chain.prevHash is not 64 hex)"
+    stored_mprev = field("mandatePrevHash")
+    if v2 and (not isinstance(stored_mprev, str) or not _HEX64.match(stored_mprev)):
+        return "FAIL (chain.mandatePrevHash is not 64 hex)"
+    return "OK"
+
+
+def _mandate_result(credential: Any, record: Dict[str, Any]) -> str:
+    if not isinstance(credential, dict):
+        return "FAIL (mandate credential is absent)"
+    cid = credential.get("id")
+    mandate_id = record.get("mandateId")
+    if not isinstance(cid, str) or not isinstance(mandate_id, str):
+        return "FAIL (mandate is not the one on the record)"
+    if cid.startswith("urn:ulid:"):
+        cid = cid[len("urn:ulid:"):]
+    return "OK" if cid == mandate_id else "FAIL (mandate is not the one on the record)"
+
+
+def _expect_reason(intent: Any) -> str:
+    ref = intent.get("reference") if isinstance(intent, dict) else None
+    desc = ref.get("description") if isinstance(ref, dict) else None
+    return desc if isinstance(desc, str) and desc.strip() else ""
+
+
+def _payee_text(payee: Any) -> str:
+    if not isinstance(payee, dict):
+        return ""
+    kind = "IBAN" if payee.get("type") == "iban" else "domain"
+    value = payee.get("value") if isinstance(payee.get("value"), str) else ""
+    name = payee.get("name")
+    suffix = f" ({name})" if isinstance(name, str) and name else ""
+    return f"{kind} {value}{suffix}"
+
+
+def _chain_position(record: Dict[str, Any], lang: str) -> str:
+    seq = _json_or_null(record, "mandateSeq")
+    mph = _json_or_null(record, "mandatePrevHash")
+    prev = _as_text(_json_or_null(record, "prevHash"))
+    if seq and mph:
+        if lang == "de":
+            return (f"Datensatz {_as_text(seq)} dieser Vollmacht. Vorheriger Datensatz {_as_text(mph)}. "
+                    f"Ketten-Vorgänger {prev}.")
+        return f"Record {_as_text(seq)} of this mandate. Previous record {_as_text(mph)}. Chain previous {prev}."
+    if lang == "de":
+        return f"Vorgänger {prev}. Dieser Datensatz hat keine laufende Nummer innerhalb der Vollmacht."
+    return f"Previous hash {prev}. This record has no per-mandate sequence."
+
+
+def _daily_sentence(daily: Any, lang: str) -> str:
+    no = ("Kein signiertes Tages-Root deckt diesen Datensatz ab." if lang == "de"
+          else "No signed daily root covers this record.")
+    if not isinstance(daily, dict):
+        return no
+    root = daily.get("root")
+    if not isinstance(root, dict):
+        return no
+    leaf = _as_text(daily.get("leafIndex"))
+    if lang == "de":
+        return (f"Signiertes Tages-Root {_as_text(root.get('root'))} für {_as_text(root.get('date'))}, "
+                f"Blatt {leaf} von {_as_text(root.get('treeSize'))}.")
+    return (f"Signed daily root {_as_text(root.get('root'))} for {_as_text(root.get('date'))}, "
+            f"leaf {leaf} of {_as_text(root.get('treeSize'))}.")
+
+
+def _read_path(obj: Any, parts: Sequence[str]) -> Any:
+    cur = obj
+    for part in parts:
+        if not isinstance(cur, dict) or part not in cur:
+            return _MISSING
+        cur = cur[part]
+    return cur
+
+
+def _view_result(doc: Dict[str, Any], record: Dict[str, Any]) -> str:
+    """§9.3: compare the view fields we recompute. The first difference wins."""
+    if "view" not in doc or doc.get("view") is None:
+        return "ABSENT"
+    view = doc.get("view")
+    if not isinstance(view, dict):
+        return "DISAGREES (view)"
+    credential = doc.get("credential")
+    issuer = credential.get("issuer") if isinstance(credential, dict) and isinstance(credential.get("issuer"), str) else ""
+    server_key = doc.get("serverKey") if isinstance(doc.get("serverKey"), str) else ""
+    verify = f"How to verify yourself: prokura-verify <file> --server-key {server_key}"
+    intent = record.get("intent") if isinstance(record.get("intent"), dict) else None
+    daily = doc.get("dailyRoot") if "dailyRoot" in doc else None
+    for lang in ("en", "de"):
+        block = view.get(lang)
+        if not isinstance(block, dict):
+            return f"DISAGREES ({lang})"
+        expect: List[tuple] = [
+            (f"{lang}.title", _VIEW_TITLE[lang], ("title",)),
+            (f"{lang}.footer", _VIEW_FOOTER[lang], ("footer",)),
+            (f"{lang}.mandate.issuer", issuer, ("mandate", "issuer")),
+        ]
+        if intent is None:
+            expect.append((f"{lang}.intent", None, ("intent",)))
+        else:
+            reason = _expect_reason(intent)
+            agent_id = intent.get("agentId") if isinstance(intent.get("agentId"), str) else ""
+            agent_name = record.get("agentName") if isinstance(record.get("agentName"), str) else ""
+            reference = intent.get("reference") if isinstance(intent.get("reference"), dict) else None
+            po = reference.get("po") if reference and isinstance(reference.get("po"), str) else ""
+            amount = (f"{intent.get('amount')} {intent.get('currency')}"
+                      if isinstance(intent.get("amount"), str) and isinstance(intent.get("currency"), str) else "")
+            purpose = intent.get("purpose") if isinstance(intent.get("purpose"), str) else ""
+            label = ("Begründung des Agenten:" if lang == "de" else "From your agent:") if reason else ""
+            agent = f"{agent_name} ({agent_id})" if agent_name else agent_id
+            expect.extend([
+                (f"{lang}.intent.agent", agent, ("intent", "agent")),
+                (f"{lang}.intent.payee", _payee_text(intent.get("payee")), ("intent", "payee")),
+                (f"{lang}.intent.amount", amount, ("intent", "amount")),
+                (f"{lang}.intent.purpose", purpose, ("intent", "purpose")),
+                (f"{lang}.intent.reasonLabel", label, ("intent", "reasonLabel")),
+                (f"{lang}.intent.reason", reason, ("intent", "reason")),
+                (f"{lang}.intent.po", po, ("intent", "po")),
+            ])
+        expect.extend([
+            (f"{lang}.recordHash", record.get("hash") if isinstance(record.get("hash"), str) else "", ("recordHash",)),
+            (f"{lang}.chainPosition", _chain_position(record, lang), ("chainPosition",)),
+            (f"{lang}.dailyRoot", _daily_sentence(daily, lang), ("dailyRoot",)),
+            (f"{lang}.verify", verify, ("verify",)),
+        ])
+        for path, expected, parts in expect:
+            got = _read_path(block, parts)
+            if got is _MISSING or got != expected:
+                return f"DISAGREES ({path})"
+    return "OK"
+
+
+def _view_warning(result: str) -> Optional[str]:
+    if result == "OK":
+        return None
+    if result == "ABSENT":
+        return _VIEW_ABSENT
+    if result.startswith("DISAGREES (") and result.endswith(")"):
+        return f"view {result[11:-1]} does not match the signed record; the signed record is the evidence"
+    return f"view {result} does not match the signed record; the signed record is the evidence"
+
+
+def _check_daily(daily: Any, record: Dict[str, Any], server_key: PinnedKeys) -> Dict[str, Any]:
+    if not isinstance(daily, dict):
+        return {"result": "FAIL (daily root is not an object)", "warnings": []}
+    if daily.get("format") != "merkle-proof/v1":
+        return {"result": "FAIL (daily root proof is not a signed daily root)", "warnings": []}
+    if daily.get("recordId") != record.get("id"):
+        return {"result": "FAIL (daily root proof is for a different record)", "warnings": []}
+    if daily.get("recordHash") != record.get("hash"):
+        return {"result": "FAIL (daily root proof is for a different record hash)", "warnings": []}
+    try:
+        proof = verify_proof(daily, server_key, record.get("hash") if isinstance(record.get("hash"), str) else None)
+    except ValueError as exc:
+        return {"result": f"FAIL ({exc})", "warnings": []}
+    warnings = [w for w in proof["warnings"] if w != _SELF_ASSERTED]
+    if proof["signature"] != "OK":
+        return {"result": _nested_fail("daily root signature", proof["signature"]), "warnings": warnings}
+    if proof["inclusion"] != "OK":
+        return {"result": _nested_fail("inclusion", proof["inclusion"]), "warnings": warnings}
+    return {"result": "OK", "warnings": warnings}
+
+
+def _evidence_failed(report: Dict[str, Any]) -> bool:
+    def bad(value: Any) -> bool:
+        return isinstance(value, str) and value.startswith("FAIL")
+
+    record = report["record"]
+    if any(bad(v) for k, v in record.items() if k not in ("id", "kind", "decision")):
+        return True
+    if bad(report["chain"]) or bad(report["dailyRoot"]) or bad(report["mandate"]) or bad(report.get("serverKey")):
+        return True
+    approval = report["approval"]
+    if isinstance(approval, str):
+        return bad(approval)
+    if isinstance(approval, dict) and any(bad(v) for k, v in approval.items() if k not in ("id", "kind", "decision")):
+        return True
+    return False
+
+
+def verify_authorisation_evidence(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
+    """§9: an authorisation-evidence/v1 document. The ``verification`` hint is ignored.
+
+    ``dailyRoot: null`` is NOT_COMPARED and does not fail the document. A view that
+    disagrees with the signed record is reported and does not fail it either.
+    """
+    if not isinstance(doc, dict):
+        raise ValueError("not a JSON object")
+    record = doc.get("record")
+    if not isinstance(record, dict):
+        raise ValueError("authorisation evidence has no record")
+    warnings: List[str] = []
+    pinned = _pinned_set(server_key)
+    server = _bare(doc["serverKey"]) if isinstance(doc.get("serverKey"), str) else None
+    if server and pinned is None:
+        warnings.append(_SELF_ASSERTED)
+    credential = doc.get("credential")
+    subject = credential.get("credentialSubject") if isinstance(credential, dict) else None
+    subject_id = subject.get("id") if isinstance(subject, dict) and isinstance(subject.get("id"), str) else None
+    approval_in = doc.get("approval") if "approval" in doc else None
+    if approval_in is None:
+        approval: Any = None
+    elif not isinstance(approval_in, dict):
+        approval = "FAIL (approval is not a record)"
+    else:
+        approval = _evidence_record(approval_in, server, pinned, subject_id, record.get("id"))
+    if "dailyRoot" not in doc or doc.get("dailyRoot") is None:
+        daily = {"result": "NOT_COMPARED", "warnings": []}
+    else:
+        daily = _check_daily(doc.get("dailyRoot"), record, server_key)
+    for warning in daily["warnings"]:
+        if warning not in warnings:
+            warnings.append(warning)
+    view = _view_result(doc, record)
+    view_warning = _view_warning(view)
+    if view_warning:
+        warnings.append(view_warning)
+    report: Dict[str, Any] = {
+        "kind": "authorisation-evidence",
+        "format": "authorisation-evidence/v1",
+        "ok": False,
+        "verdict": "not_verified",
+        "id": record.get("id"),
+        "record": _evidence_record(record, server, pinned, subject_id),
+        "chain": _chain_result(record, doc.get("chain")),
+        "approval": approval,
+        "dailyRoot": daily["result"],
+        "view": view,
+        "mandate": _mandate_result(credential, record),
+        "credentialProof": "NOT_CHECKED",
+        "warnings": warnings,
+    }
+    if pinned and server and server not in pinned:
+        report["serverKey"] = f"FAIL ({server} is not a pinned key)"
+    report["ok"] = not _evidence_failed(report)
+    report["verdict"] = "verified" if report["ok"] else "not_verified"
+    return report
+
+
 def verify_any(doc: Any, server_key: PinnedKeys = None, record_hash: Optional[str] = None) -> Dict[str, Any]:
-    """Dispatch on `format`: a Nachweis export, a signed root or checkpoint, or an inclusion proof."""
+    """Dispatch on `format`: authorisation evidence, a Nachweis export, a signed root or checkpoint, or an inclusion proof."""
     f = doc.get("format") if isinstance(doc, dict) else None
+    if f == "authorisation-evidence/v1":
+        return verify_authorisation_evidence(doc, server_key)
     if f in _TREE_HEADS:
         return {"kind": "tree-head", **verify_root(doc, server_key)}
     if f in ("merkle-proof/v1", "merkle-checkpoint-proof/v1"):

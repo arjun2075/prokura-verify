@@ -1,6 +1,6 @@
 /**
- * Offline verifier for Prokura Nachweis exports, signed daily roots, hourly
- * checkpoints and Merkle inclusion proofs.
+ * Offline verifier for Prokura Nachweis exports, payment authorisation
+ * evidence, signed daily roots, hourly checkpoints and Merkle inclusion proofs.
  *
  * Every rule is specified in docs/nachweis-format.md. Section numbers in the
  * comments below (§n) refer to that document.
@@ -601,9 +601,298 @@ export function verifyProof(doc: Record<string, any>, opts: { serverKey?: Pinned
   };
 }
 
-/** Dispatch on `format`: a Nachweis export, a signed root or checkpoint, or an inclusion proof. */
+const VIEW_TITLE = { en: "Payment authorisation evidence", de: "Nachweis der Zahlungsfreigabe" } as const;
+const VIEW_FOOTER = {
+  en: "This page is a readable view; the signed record is the evidence.",
+  de: "Diese Seite ist eine Leseansicht; der signierte Datensatz ist der Beleg.",
+} as const;
+const VIEW_ABSENT = "view is absent; the signed record is the evidence";
+
+function nestedFail(prefix: string, result: string): string {
+  if (result === "FAIL") return `FAIL (${prefix})`;
+  if (result.startsWith("FAIL (") && result.endsWith(")")) return `FAIL (${prefix}: ${result.slice(6, -1)})`;
+  return `FAIL (${prefix})`;
+}
+
+function asText(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return "";
+}
+
+function jsonOrNull(record: NachweisRecord, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : null;
+}
+
+/** §9.2: one evidence record inside an authorisation-evidence document. */
+function evidenceRecordResult(
+  r: NachweisRecord,
+  server: string | undefined,
+  pinned: Set<string> | undefined,
+  subjectId: string | undefined,
+  decisionId?: unknown,
+): RecordResult {
+  const res: RecordResult = {
+    id: jsonOrNull(r, "id"),
+    kind: jsonOrNull(r, "kind"),
+    decision: jsonOrNull(r, "decision"),
+  };
+  try { res.hash = recordHash(r) === r.hash ? "OK" : "FAIL"; } catch (e) { res.hash = `FAIL (${(e as Error).message})`; }
+  if (!server) res.signature = "FAIL (no server key)";
+  else if (pinned && !pinned.has(server)) res.signature = `FAIL (signed by ${server}, which is not pinned)`;
+  else {
+    const pub = keyBytes(server);
+    const h = typeof r.hash === "string" && HEX64.test(r.hash) ? Buffer.from(r.hash, "hex") : null;
+    res.signature = pub && h && ed25519Ok(pub, r.signature, h) ? "OK" : "FAIL";
+  }
+  const intent = r.intent as Record<string, any> | null | undefined;
+  const intentObj = !!intent && typeof intent === "object" && !Array.isArray(intent);
+  if (intentObj && Object.hasOwn(r, "intentHash")) res.intentHash = intentHash(intent) === r.intentHash ? "OK" : "FAIL";
+  if (intentObj && intent.agentSignature && intent.agentId) {
+    const { agentSignature, ...unsigned } = intent;
+    try {
+      res.agentSignature = ed25519Ok(didKeyToEd25519(String(intent.agentId)), agentSignature, Buffer.from(canonicalize(unsigned))) ? "OK" : "FAIL";
+    } catch {
+      res.agentSignature = "UNSUPPORTED (agentId is not an Ed25519 did:key)";
+    }
+    if (subjectId) res.agentIsCredentialSubject = intent.agentId === subjectId ? "OK" : "FAIL";
+  }
+  if (decisionId !== undefined) {
+    const ref = jsonOrNull(r, "refId");
+    res.refId = ref === decisionId ? "OK" : "FAIL (approval does not refer to this decision)";
+  }
+  return res;
+}
+
+/** §9.2: the chain object against the record. The predecessor itself is not in the file. */
+function chainResult(record: NachweisRecord, chain: unknown): string {
+  if (!chain || typeof chain !== "object" || Array.isArray(chain)) return "FAIL (chain is not an object)";
+  const c = chain as Record<string, unknown>;
+  const field = (key: string) => Object.hasOwn(c, key) ? c[key] : null;
+  const prev = jsonOrNull(record, "prevHash");
+  const hash = jsonOrNull(record, "hash");
+  const seq = jsonOrNull(record, "mandateSeq");
+  const mprev = jsonOrNull(record, "mandatePrevHash");
+  if (field("prevHash") !== prev) return "FAIL (chain.prevHash does not match the record)";
+  if (field("hash") !== hash) return "FAIL (chain.hash does not match the record)";
+  const v2 = record.v === 2;
+  if (!v2) {
+    if (field("mandateSeq") !== null) return "FAIL (chain.mandateSeq is set on a hash version 1 record)";
+    if (field("mandatePrevHash") !== null) return "FAIL (chain.mandatePrevHash is set on a hash version 1 record)";
+  } else {
+    if (field("mandateSeq") !== seq) return "FAIL (chain.mandateSeq does not match the record)";
+    if (field("mandatePrevHash") !== mprev) return "FAIL (chain.mandatePrevHash does not match the record)";
+    if (seq === 1 && mprev !== GENESIS) return "FAIL (first record of a mandate must link to genesis)";
+  }
+  const storedPrev = field("prevHash");
+  const storedMprev = field("mandatePrevHash");
+  if (typeof storedPrev !== "string" || !HEX64.test(storedPrev)) return "FAIL (chain.prevHash is not 64 hex)";
+  if (v2 && (typeof storedMprev !== "string" || !HEX64.test(storedMprev))) {
+    return "FAIL (chain.mandatePrevHash is not 64 hex)";
+  }
+  return "OK";
+}
+
+function mandateResult(credential: unknown, record: NachweisRecord): string {
+  if (!credential || typeof credential !== "object" || Array.isArray(credential)) return "FAIL (mandate credential is absent)";
+  const id = (credential as Record<string, unknown>).id;
+  const mandateId = record.mandateId;
+  if (typeof id !== "string" || typeof mandateId !== "string") return "FAIL (mandate is not the one on the record)";
+  return id.replace(/^urn:ulid:/, "") === mandateId ? "OK" : "FAIL (mandate is not the one on the record)";
+}
+
+function expectReason(intent: any): string {
+  const desc = intent?.reference?.description;
+  return typeof desc === "string" && desc.trim() ? desc : "";
+}
+
+function payeeText(p: any): string {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return "";
+  const kind = p.type === "iban" ? "IBAN" : "domain";
+  const value = typeof p.value === "string" ? p.value : "";
+  const suffix = typeof p.name === "string" && p.name ? ` (${p.name})` : "";
+  return `${kind} ${value}${suffix}`;
+}
+
+function chainPosition(record: any, lang: "en" | "de"): string {
+  const seq = jsonOrNull(record, "mandateSeq");
+  const mph = jsonOrNull(record, "mandatePrevHash");
+  const prev = asText(jsonOrNull(record, "prevHash"));
+  if (seq && mph) {
+    return lang === "de"
+      ? `Datensatz ${asText(seq)} dieser Vollmacht. Vorheriger Datensatz ${asText(mph)}. Ketten-Vorgänger ${prev}.`
+      : `Record ${asText(seq)} of this mandate. Previous record ${asText(mph)}. Chain previous ${prev}.`;
+  }
+  return lang === "de"
+    ? `Vorgänger ${prev}. Dieser Datensatz hat keine laufende Nummer innerhalb der Vollmacht.`
+    : `Previous hash ${prev}. This record has no per-mandate sequence.`;
+}
+
+function dailySentence(daily: unknown, lang: "en" | "de"): string {
+  const no = lang === "de"
+    ? "Kein signiertes Tages-Root deckt diesen Datensatz ab."
+    : "No signed daily root covers this record.";
+  if (!daily || typeof daily !== "object" || Array.isArray(daily)) return no;
+  const root = (daily as { root?: unknown }).root;
+  if (!root || typeof root !== "object" || Array.isArray(root)) return no;
+  const head = root as Record<string, unknown>;
+  const text = lang === "de"
+    ? `Signiertes Tages-Root ${asText(head.root)} für ${asText(head.date)}, Blatt ${asText((daily as { leafIndex?: unknown }).leafIndex)} von ${asText(head.treeSize)}.`
+    : `Signed daily root ${asText(head.root)} for ${asText(head.date)}, leaf ${asText((daily as { leafIndex?: unknown }).leafIndex)} of ${asText(head.treeSize)}.`;
+  return text;
+}
+
+function readPath(obj: unknown, parts: string[]): { found: boolean; value: unknown } {
+  let cur: unknown = obj;
+  for (const p of parts) {
+    if (!cur || typeof cur !== "object" || Array.isArray(cur) || !Object.hasOwn(cur, p)) return { found: false, value: undefined };
+    cur = (cur as Record<string, unknown>)[p];
+  }
+  return { found: true, value: cur };
+}
+
+/** §9.3: compare the view fields we recompute. The first difference wins. */
+function viewResult(doc: any, record: any): string {
+  if (!Object.hasOwn(doc, "view") || doc.view === null) return "ABSENT";
+  if (typeof doc.view !== "object" || Array.isArray(doc.view)) return "DISAGREES (view)";
+  const credential = doc.credential;
+  const issuer = credential && typeof credential === "object" && typeof credential.issuer === "string" ? credential.issuer : "";
+  const serverKey = typeof doc.serverKey === "string" ? doc.serverKey : "";
+  const verify = `How to verify yourself: prokura-verify <file> --server-key ${serverKey}`;
+  const intent = record.intent && typeof record.intent === "object" && !Array.isArray(record.intent) ? record.intent : null;
+  for (const lang of ["en", "de"] as const) {
+    const block = doc.view[lang];
+    if (!block || typeof block !== "object" || Array.isArray(block)) return `DISAGREES (${lang})`;
+    const expect: Array<[string, unknown, string[]]> = [
+      [`${lang}.title`, VIEW_TITLE[lang], ["title"]],
+      [`${lang}.footer`, VIEW_FOOTER[lang], ["footer"]],
+      [`${lang}.mandate.issuer`, issuer, ["mandate", "issuer"]],
+    ];
+    if (!intent) expect.push([`${lang}.intent`, null, ["intent"]]);
+    else {
+      const reason = expectReason(intent);
+      const agentId = typeof intent.agentId === "string" ? intent.agentId : "";
+      const agentName = typeof record.agentName === "string" && record.agentName ? record.agentName : "";
+      const reference = intent.reference && typeof intent.reference === "object" ? intent.reference : null;
+      const po = reference && typeof reference.po === "string" ? reference.po : "";
+      const amount = typeof intent.amount === "string" && typeof intent.currency === "string" ? `${intent.amount} ${intent.currency}` : "";
+      const purpose = typeof intent.purpose === "string" ? intent.purpose : "";
+      const label = reason ? (lang === "de" ? "Begründung des Agenten:" : "From your agent:") : "";
+      expect.push(
+        [`${lang}.intent.agent`, agentName ? `${agentName} (${agentId})` : agentId, ["intent", "agent"]],
+        [`${lang}.intent.payee`, payeeText(intent.payee), ["intent", "payee"]],
+        [`${lang}.intent.amount`, amount, ["intent", "amount"]],
+        [`${lang}.intent.purpose`, purpose, ["intent", "purpose"]],
+        [`${lang}.intent.reasonLabel`, label, ["intent", "reasonLabel"]],
+        [`${lang}.intent.reason`, reason, ["intent", "reason"]],
+        [`${lang}.intent.po`, po, ["intent", "po"]],
+      );
+    }
+    expect.push(
+      [`${lang}.recordHash`, typeof record.hash === "string" ? record.hash : "", ["recordHash"]],
+      [`${lang}.chainPosition`, chainPosition(record, lang), ["chainPosition"]],
+      [`${lang}.dailyRoot`, dailySentence(Object.hasOwn(doc, "dailyRoot") ? doc.dailyRoot : null, lang), ["dailyRoot"]],
+      [`${lang}.verify`, verify, ["verify"]],
+    );
+    for (const [path, expected, parts] of expect) {
+      const got = readPath(block, parts);
+      if (!got.found || got.value !== expected) return `DISAGREES (${path})`;
+    }
+  }
+  return "OK";
+}
+
+function viewWarning(result: string): string | undefined {
+  if (result === "OK") return undefined;
+  if (result === "ABSENT") return VIEW_ABSENT;
+  const m = /^DISAGREES \((.*)\)$/.exec(result);
+  return `view ${m ? m[1] : result} does not match the signed record; the signed record is the evidence`;
+}
+
+function checkDaily(daily: unknown, record: NachweisRecord, opts: { serverKey?: PinnedKeys }): { result: string; warnings: string[] } {
+  if (!daily || typeof daily !== "object" || Array.isArray(daily)) return { result: "FAIL (daily root is not an object)", warnings: [] };
+  const d = daily as Record<string, any>;
+  if (d.format !== "merkle-proof/v1") return { result: "FAIL (daily root proof is not a signed daily root)", warnings: [] };
+  if ((d.recordId ?? null) !== (record.id ?? null)) return { result: "FAIL (daily root proof is for a different record)", warnings: [] };
+  if ((d.recordHash ?? null) !== (record.hash ?? null)) return { result: "FAIL (daily root proof is for a different record hash)", warnings: [] };
+  let proof: ReturnType<typeof verifyProof>;
+  try {
+    proof = verifyProof(d, { serverKey: opts.serverKey, recordHash: typeof record.hash === "string" ? record.hash : undefined });
+  } catch (e) {
+    return { result: `FAIL (${(e as Error).message})`, warnings: [] };
+  }
+  const warnings = proof.warnings.filter((w) => w !== SELF_ASSERTED);
+  if (proof.signature !== "OK") return { result: nestedFail("daily root signature", proof.signature), warnings };
+  if (proof.inclusion !== "OK") return { result: nestedFail("inclusion", proof.inclusion), warnings };
+  return { result: "OK", warnings };
+}
+
+function evidenceFailed(report: { record: RecordResult; chain: string; approval: unknown; dailyRoot: string; mandate: string; serverKey?: string }): boolean {
+  const bad = (v: unknown) => isFail(v);
+  if (Object.entries(report.record).some(([k, v]) => !["id", "kind", "decision"].includes(k) && bad(v))) return true;
+  if (bad(report.chain) || bad(report.dailyRoot) || bad(report.mandate) || bad(report.serverKey)) return true;
+  if (typeof report.approval === "string") return bad(report.approval);
+  if (report.approval && typeof report.approval === "object") {
+    return Object.entries(report.approval as Record<string, unknown>).some(([k, v]) => !["id", "kind", "decision"].includes(k) && bad(v));
+  }
+  return false;
+}
+
+/**
+ * §9: an authorisation-evidence/v1 document. The `verification` hint is ignored.
+ * `dailyRoot: null` is NOT_COMPARED and does not fail the document. A view that
+ * disagrees with the signed record is reported and does not fail it either.
+ */
+export function verifyAuthorisationEvidence(doc: any, opts: { serverKey?: PinnedKeys } = {}) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("not a JSON object");
+  const record = doc.record as NachweisRecord;
+  if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error("authorisation evidence has no record");
+  const warnings: string[] = [];
+  const pinned = pinnedSet(opts.serverKey);
+  const server = typeof doc.serverKey === "string" ? bareDid(doc.serverKey) : undefined;
+  if (server && !pinned) warnings.push(SELF_ASSERTED);
+  const cred = doc.credential;
+  const subjectId = cred && typeof cred === "object" && typeof cred.credentialSubject?.id === "string"
+    ? cred.credentialSubject.id as string
+    : undefined;
+  const approval = doc.approval === undefined || doc.approval === null
+    ? null
+    : (typeof doc.approval !== "object" || Array.isArray(doc.approval)
+      ? "FAIL (approval is not a record)"
+      : evidenceRecordResult(doc.approval, server, pinned, subjectId, record.id ?? null));
+  const daily = doc.dailyRoot === undefined || doc.dailyRoot === null
+    ? { result: "NOT_COMPARED", warnings: [] as string[] }
+    : checkDaily(doc.dailyRoot, record, opts);
+  for (const w of daily.warnings) if (!warnings.includes(w)) warnings.push(w);
+  const view = viewResult(doc, record);
+  const vw = viewWarning(view);
+  if (vw) warnings.push(vw);
+  const report = {
+    kind: "authorisation-evidence" as const,
+    format: "authorisation-evidence/v1",
+    ok: false,
+    verdict: "not_verified" as "verified" | "not_verified",
+    id: record.id ?? null,
+    record: evidenceRecordResult(record, server, pinned, subjectId),
+    chain: chainResult(record, doc.chain),
+    approval,
+    dailyRoot: daily.result,
+    view,
+    mandate: mandateResult(cred, record),
+    credentialProof: "NOT_CHECKED" as const,
+    warnings,
+    ...(pinned && server && !pinned.has(server) ? { serverKey: `FAIL (${server} is not a pinned key)` } : {}),
+  };
+  report.ok = !evidenceFailed(report);
+  report.verdict = report.ok ? "verified" : "not_verified";
+  return report;
+}
+
+/** Dispatch on `format`: authorisation evidence, a Nachweis export, a signed root or checkpoint, or an inclusion proof. */
 export function verifyAny(doc: any, opts: { serverKey?: PinnedKeys; recordHash?: string } = {}) {
   const f = doc?.format;
+  if (f === "authorisation-evidence/v1") return verifyAuthorisationEvidence(doc, opts);
   if (f === "merkle-root/v1" || f === "merkle-checkpoint/v1") return { kind: "tree-head" as const, ...verifyRoot(doc, opts) };
   if (f === "merkle-proof/v1" || f === "merkle-checkpoint-proof/v1") return { kind: "proof" as const, ...verifyProof(doc, opts) };
   return { kind: "nachweis" as const, ...verifyNachweis(doc, opts) };

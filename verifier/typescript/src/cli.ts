@@ -39,6 +39,21 @@ else {
     if (report.serverKey) console.log(`server key: ${report.serverKey}`);
     if (report.serverKeys) console.log(`server keys: ${report.serverKeys}`);
     if (report.exportProof) console.log(`export proof: ${report.exportProof}`);
+  } else if (report.kind === "authorisation-evidence") {
+    const line = (r: any) => {
+      const checks = Object.entries(r).filter(([k]) => !["id", "kind", "decision"].includes(k)).map(([k, v]) => `${k}=${String(v).split(" ")[0]}`).join(" ");
+      return `${r.id}  ${String(r.kind).padEnd(9)} ${String(r.decision).padEnd(8)} ${checks}`;
+    };
+    console.log(line(report.record));
+    console.log(`chain: ${report.chain}`);
+    if (report.approval === null) console.log("approval: none");
+    else if (typeof report.approval === "string") console.log(`approval: ${report.approval}`);
+    else console.log(`approval: ${line(report.approval)}`);
+    console.log(`daily root: ${report.dailyRoot}`);
+    console.log(`view: ${report.view}`);
+    console.log(`mandate: ${report.mandate}`);
+    console.log(`credential proof: ${report.credentialProof}`);
+    if (report.serverKey) console.log(`server key: ${report.serverKey}`);
   } else if (report.kind === "proof") {
     console.log(`proof ${report.format} record=${report.recordId} leaf=${report.leafIndex}/${report.treeSize} signature=${report.signature} inclusion=${report.inclusion}${report.record ? ` record=${report.record}` : ""}`);
   } else console.log(`${report.format ?? "root"} ${report.id ?? report.date} treeSize=${report.treeSize} signature=${report.signature}`);

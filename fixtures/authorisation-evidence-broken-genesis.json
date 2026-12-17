@@ -1,0 +1,184 @@
+{
+  "format": "authorisation-evidence/v1",
+  "record": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FB4",
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "pay",
+    "refId": null,
+    "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    "agentId": "did:key:z6MkpwmPTWGe17rRJ9L3c1mrJkiYvF3pqsLydJMfowFX5n7G",
+    "principalId": "did:web:example.test",
+    "intent": {
+      "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+      "agentId": "did:key:z6MkpwmPTWGe17rRJ9L3c1mrJkiYvF3pqsLydJMfowFX5n7G",
+      "amount": "12.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.test"
+      },
+      "purpose": "saas_renewal",
+      "reference": {},
+      "rail": "mollie",
+      "protocol": "mcp",
+      "nonce": "abcdefghijklmnop",
+      "createdAt": "2026-06-15T10:00:00.000Z",
+      "agentSignature": "gNmnlcn6qP6mdo9LvWTPYR1HKMCcWeZHHTDYMq7weCgwziqIEHjFyLHNMmVv1ERSlp-czp0U5hslU6RIpVNyBA=="
+    },
+    "intentHash": "sha256:860af693567865ed319baa724d8b373264b5d6fdc028864f0fe9282c8781a6dc",
+    "decision": "allow",
+    "reasons": [
+      "OK"
+    ],
+    "stepUp": null,
+    "gateState": null,
+    "rail": "mollie",
+    "railRef": null,
+    "railStatus": null,
+    "amount": "12.00",
+    "currency": "EUR",
+    "payee": {
+      "type": "domain",
+      "value": "example.test"
+    },
+    "createdAt": "2026-06-15T10:00:01.000Z",
+    "v": 2,
+    "mandateSeq": 1,
+    "mandatePrevHash": "abababababababababababababababababababababababababababababababab",
+    "agentName": "Old Bot",
+    "hash": "345756b48fd10ef9cfd40ee99684e2f5d546079bdd16d6886518ef6f3a932f7a",
+    "signature": "7lXIOqRw6W_UBF2N49WsXDDcHqEhm2suIlezuq_LUZyZcGZNmTizCoGYRAU2S3qOVvxSYXFkTJ1fItaNB1CMBA=="
+  },
+  "approval": null,
+  "credential": {
+    "@context": [
+      "https://www.w3.org/ns/credentials/v2",
+      "https://prokura.network/ns/v1"
+    ],
+    "id": "urn:ulid:01ARZ3NDEKTSV4RRFFQ69G5FAY",
+    "type": [
+      "VerifiableCredential",
+      "AgentAuthorityCredential"
+    ],
+    "issuer": "did:web:example.test",
+    "validFrom": "2026-01-01T00:00:00.000Z",
+    "validUntil": "2026-12-31T00:00:00.000Z",
+    "credentialSubject": {
+      "id": "did:key:z6MkpwmPTWGe17rRJ9L3c1mrJkiYvF3pqsLydJMfowFX5n7G",
+      "principal": {
+        "id": "did:web:example.test",
+        "legalName": "Example GmbH"
+      },
+      "scope": {
+        "currency": "EUR",
+        "capPerTx": 2500,
+        "purposes": [
+          "saas_renewal"
+        ]
+      }
+    },
+    "proof": {
+      "type": "DataIntegrityProof",
+      "cryptosuite": "eddsa-rdfc-2022",
+      "verificationMethod": "did:web:example.test#key-1",
+      "proofPurpose": "assertionMethod",
+      "proofValue": "znotchecked",
+      "created": "2026-06-15T09:00:00Z"
+    }
+  },
+  "chain": {
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hash": "345756b48fd10ef9cfd40ee99684e2f5d546079bdd16d6886518ef6f3a932f7a",
+    "mandateSeq": 1,
+    "mandatePrevHash": "abababababababababababababababababababababababababababababababab"
+  },
+  "dailyRoot": null,
+  "serverKey": "did:key:z6MkwdwipFcj9Y94X68xGkuWVrsq5oHkov58k7NJpzYS7JEq",
+  "view": {
+    "en": {
+      "title": "Payment authorisation evidence",
+      "footer": "This page is a readable view; the signed record is the evidence.",
+      "status": "verifies",
+      "mandate": {
+        "issuer": "did:web:example.test",
+        "caps": "not re-derived",
+        "payees": "not re-derived",
+        "purposes": "not re-derived",
+        "fourEyes": "not re-derived",
+        "validity": "not re-derived"
+      },
+      "intent": {
+        "agent": "Old Bot (did:key:z6MkpwmPTWGe17rRJ9L3c1mrJkiYvF3pqsLydJMfowFX5n7G)",
+        "payee": "domain example.test",
+        "amount": "12.00 EUR",
+        "purpose": "saas_renewal",
+        "reasonLabel": "",
+        "reason": "",
+        "po": "",
+        "invoice": "not re-derived"
+      },
+      "decision": {
+        "outcome": "not re-derived",
+        "reasons": [
+          {
+            "words": "not re-derived",
+            "code": "OK"
+          }
+        ]
+      },
+      "approver": null,
+      "timestamps": {
+        "createdAt": "not re-derived"
+      },
+      "recordHash": "345756b48fd10ef9cfd40ee99684e2f5d546079bdd16d6886518ef6f3a932f7a",
+      "chainPosition": "Record 1 of this mandate. Previous record abababababababababababababababababababababababababababababababab. Chain previous 0000000000000000000000000000000000000000000000000000000000000000.",
+      "dailyRoot": "No signed daily root covers this record.",
+      "verify": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkwdwipFcj9Y94X68xGkuWVrsq5oHkov58k7NJpzYS7JEq"
+    },
+    "de": {
+      "title": "Nachweis der Zahlungsfreigabe",
+      "footer": "Diese Seite ist eine Leseansicht; der signierte Datensatz ist der Beleg.",
+      "status": "l\u00e4sst sich pr\u00fcfen",
+      "mandate": {
+        "issuer": "did:web:example.test",
+        "caps": "not re-derived",
+        "payees": "not re-derived",
+        "purposes": "not re-derived",
+        "fourEyes": "not re-derived",
+        "validity": "not re-derived"
+      },
+      "intent": {
+        "agent": "Old Bot (did:key:z6MkpwmPTWGe17rRJ9L3c1mrJkiYvF3pqsLydJMfowFX5n7G)",
+        "payee": "domain example.test",
+        "amount": "12.00 EUR",
+        "purpose": "saas_renewal",
+        "reasonLabel": "",
+        "reason": "",
+        "po": "",
+        "invoice": "not re-derived"
+      },
+      "decision": {
+        "outcome": "not re-derived",
+        "reasons": [
+          {
+            "words": "not re-derived",
+            "code": "OK"
+          }
+        ]
+      },
+      "approver": null,
+      "timestamps": {
+        "createdAt": "not re-derived"
+      },
+      "recordHash": "345756b48fd10ef9cfd40ee99684e2f5d546079bdd16d6886518ef6f3a932f7a",
+      "chainPosition": "Datensatz 1 dieser Vollmacht. Vorheriger Datensatz abababababababababababababababababababababababababababababababab. Ketten-Vorg\u00e4nger 0000000000000000000000000000000000000000000000000000000000000000.",
+      "dailyRoot": "Kein signiertes Tages-Root deckt diesen Datensatz ab.",
+      "verify": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkwdwipFcj9Y94X68xGkuWVrsq5oHkov58k7NJpzYS7JEq"
+    }
+  },
+  "verification": {
+    "valid": true,
+    "errors": [],
+    "statement": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkwdwipFcj9Y94X68xGkuWVrsq5oHkov58k7NJpzYS7JEq"
+  }
+}
