@@ -33,3 +33,5 @@ There is no model in this path. The gate is a pure function of the credential, t
 ## Where a decision comes from
 
 The outcomes above are chosen by the Prokura gate. The gate is not part of this repository. The verifiers here check integrity and signatures only: a Nachweis that passes is intact and was signed (see [nachweis-format.md](nachweis-format.md) §7). Matching a recorded decision against its reason codes is a gate re-run, and that check lives with the gate.
+
+A missing agent's reason is not in this list. When a mandate sets `requireReason`, the API rejects a missing or blank `reference.description` before the gate, with `reason_required`, and writes no record ([nachweis-format.md](nachweis-format.md) §2.1).

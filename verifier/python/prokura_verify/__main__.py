@@ -37,9 +37,9 @@ def verdict_line(report: dict) -> str:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         prog="prokura-verify",
-        description="Verify a Prokura Nachweis, signed daily root, hourly checkpoint or inclusion proof offline.",
+        description="Verify a Prokura Nachweis, authorisation evidence, signed daily root, hourly checkpoint or inclusion proof offline.",
     )
-    p.add_argument("file", help="nachweis/v1, merkle-root/v1, merkle-checkpoint/v1, merkle-proof/v1 or merkle-checkpoint-proof/v1 JSON")
+    p.add_argument("file", help="nachweis/v1, authorisation-evidence/v1, merkle-root/v1, merkle-checkpoint/v1, merkle-proof/v1 or merkle-checkpoint-proof/v1 JSON")
     p.add_argument("--server-key", help="pin the server key (did:key:z6Mk...); after a rotation, the key ring comma-separated")
     p.add_argument("--record-hash", help="for an inclusion proof: the hash of the record in your Nachweis")
     p.add_argument("--json", action="store_true", help="print the full report as JSON")
@@ -64,6 +64,27 @@ def main(argv=None) -> int:
             for label, key in (("server key", "serverKey"), ("server keys", "serverKeys"), ("export proof", "exportProof")):
                 if key in report:
                     print(f"{label}: {report[key]}")
+        elif report["kind"] == "authorisation-evidence":
+            def line(r):
+                checks = " ".join(f"{k}={str(v).split(' ')[0]}" for k, v in r.items() if k not in ("id", "kind", "decision"))
+                cell = lambda v: "null" if v is None else str(v)
+                return f"{cell(r.get('id'))}  {cell(r.get('kind')):<9} {cell(r.get('decision')):<8} {checks}"
+
+            print(line(report["record"]))
+            print(f"chain: {report['chain']}")
+            approval = report["approval"]
+            if approval is None:
+                print("approval: none")
+            elif isinstance(approval, str):
+                print(f"approval: {approval}")
+            else:
+                print(f"approval: {line(approval)}")
+            print(f"daily root: {report['dailyRoot']}")
+            print(f"view: {report['view']}")
+            print(f"mandate: {report['mandate']}")
+            print(f"credential proof: {report['credentialProof']}")
+            if "serverKey" in report:
+                print(f"server key: {report['serverKey']}")
         elif report["kind"] == "proof":
             rec = f" record={report['record']}" if "record" in report else ""
             print(f"proof {report['format']} record={report['recordId']} leaf={report['leafIndex']}/{report['treeSize']} "

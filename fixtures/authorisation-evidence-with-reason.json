@@ -1,0 +1,228 @@
+{
+  "format": "authorisation-evidence/v1",
+  "record": {
+    "id": "01ARZ3NDEKTSV4RRFFQ69G5FB0",
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hash": "441dc7fb56eba977ebc3c019529fef0c5925c00a2ba1f76ca91152b7b64f0426",
+    "kind": "pay",
+    "refId": null,
+    "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "agentId": "did:key:z6Mkrhzh7Dpyc6nmn6437fzder1UXKa4wwoug1J2qPciUvHW",
+    "principalId": "did:web:example.test",
+    "intent": {
+      "mandateId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "agentId": "did:key:z6Mkrhzh7Dpyc6nmn6437fzder1UXKa4wwoug1J2qPciUvHW",
+      "amount": "890.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "cleverbridge.com"
+      },
+      "purpose": "saas_renewal",
+      "reference": {
+        "po": "PO-1042",
+        "description": "Renewing Figma for the design team, invoice INV-0412"
+      },
+      "rail": "mollie",
+      "protocol": "mcp",
+      "nonce": "abcdefghijklmnop",
+      "createdAt": "2026-06-15T10:00:00.000Z",
+      "agentSignature": "2_HFZ4-k9maeAilR3qIrUOhHi7fssqpLmHAQxYhKGL6ti4vT7hP0lka6a4HCV0UUO942KWHGsrS9eZxGCcTECw=="
+    },
+    "intentHash": "sha256:a28155a18100e3899c6f7efe1060989675b9e1bc157d9fa2371d5761fdf34d7b",
+    "decision": "allow",
+    "reasons": ["OK"],
+    "stepUp": null,
+    "gateState": null,
+    "rail": "mollie",
+    "railRef": null,
+    "railStatus": null,
+    "amount": "890.00",
+    "currency": "EUR",
+    "payee": {
+      "type": "domain",
+      "value": "cleverbridge.com"
+    },
+    "createdAt": "2026-06-15T10:00:00.000Z",
+    "signature": "a__1G_0is1e_03TW-v2K5BH5sSWM7V6g-VhH7tLfJVKtx6QzYByXhmZeWVsk6zvXPLtBD0GEqCjUIiQnz3ZgAA==",
+    "v": 2,
+    "mandateSeq": 1,
+    "mandatePrevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "agentName": "Procurement Bot"
+  },
+  "approval": null,
+  "credential": {
+    "@context": ["https://www.w3.org/ns/credentials/v2", "https://prokura.network/ns/v1"],
+    "id": "urn:ulid:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "type": ["VerifiableCredential", "AgentAuthorityCredential"],
+    "issuer": "did:web:example.test",
+    "validFrom": "2026-01-01T00:00:00.000Z",
+    "validUntil": "2026-12-31T00:00:00.000Z",
+    "credentialStatus": {
+      "id": "https://example.test/v1/status/1#0",
+      "type": "BitstringStatusListEntry",
+      "statusPurpose": "revocation",
+      "statusListIndex": "0",
+      "statusListCredential": "https://example.test/v1/status/1"
+    },
+    "credentialSubject": {
+      "id": "did:key:z6Mkrhzh7Dpyc6nmn6437fzder1UXKa4wwoug1J2qPciUvHW",
+      "principal": {
+        "id": "did:web:example.test",
+        "legalName": "Example GmbH"
+      },
+      "grantedBy": {
+        "name": "Jane Doe",
+        "role": "CFO",
+        "method": "passkey"
+      },
+      "scope": {
+        "currency": "EUR",
+        "capPerTx": 2500,
+        "capPeriod": {
+          "amount": 5000,
+          "period": "P1M"
+        },
+        "fourEyesAbove": 1500,
+        "payees": [
+          {
+            "type": "domain",
+            "value": "cleverbridge.com",
+            "name": "Cleverbridge"
+          }
+        ],
+        "rails": ["mollie"],
+        "purposes": ["saas_renewal"]
+      },
+      "delegation": {
+        "subDelegate": false,
+        "maxDepth": 0,
+        "parent": null
+      },
+      "evidence": {
+        "retainDays": 3650,
+        "exportFormat": "nachweis/v1"
+      }
+    },
+    "proof": {
+      "type": "DataIntegrityProof",
+      "cryptosuite": "eddsa-rdfc-2022",
+      "verificationMethod": "did:web:example.test#key-1",
+      "proofPurpose": "assertionMethod",
+      "proofValue": "zira1VCew4hrBQ7AkJSJUfiPzVrZFAyh4SKFbudw81f7ZNLXFu1cQZC3B6m5e1nvTSb612TqhswUxT3ycvN7GhHu",
+      "created": "2026-12-17T12:05:10Z"
+    }
+  },
+  "chain": {
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "hash": "441dc7fb56eba977ebc3c019529fef0c5925c00a2ba1f76ca91152b7b64f0426",
+    "mandateSeq": 1,
+    "mandatePrevHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "dailyRoot": {
+    "format": "merkle-proof/v1",
+    "recordId": "01ARZ3NDEKTSV4RRFFQ69G5FB0",
+    "recordHash": "441dc7fb56eba977ebc3c019529fef0c5925c00a2ba1f76ca91152b7b64f0426",
+    "leafIndex": 0,
+    "auditPath": [],
+    "root": {
+      "format": "merkle-root/v1",
+      "date": "2026-06-15",
+      "treeSize": 1,
+      "root": "3ba1fa6ef6bc8fcee6f30b53e698571a07fd3d5af7bda5446212c1c89b36a86d",
+      "firstRecordId": "01ARZ3NDEKTSV4RRFFQ69G5FB0",
+      "lastRecordId": "01ARZ3NDEKTSV4RRFFQ69G5FB0",
+      "publishedAt": "2026-06-16T00:05:00.000Z",
+      "server": "did:key:z6MkjLnJaP3JXxhB9wMLwK9gckq2UeFTEEApcgQv8JEkyF8e",
+      "signature": "qi7E6rwMWt07b5NNVyn6pJQQPu05qDqI8jH6_L11fJIv51EYP2VDkzy5dOm1STCz_yJv52Dd_O1_DQ9xhSOnBg=="
+    }
+  },
+  "serverKey": "did:key:z6MkjLnJaP3JXxhB9wMLwK9gckq2UeFTEEApcgQv8JEkyF8e",
+  "view": {
+    "en": {
+      "title": "Payment authorisation evidence",
+      "footer": "This page is a readable view; the signed record is the evidence.",
+      "status": "verifies",
+      "mandate": {
+        "issuer": "did:web:example.test",
+        "caps": "EUR 2500.00 per payment; EUR 5000.00 per P1M",
+        "payees": "domain cleverbridge.com (Cleverbridge)",
+        "purposes": "saas_renewal",
+        "fourEyes": "EUR 1500.00",
+        "validity": "2026-01-01 01:00:00 to 2026-12-31 01:00:00 (Europe/Berlin)"
+      },
+      "intent": {
+        "agent": "Procurement Bot (did:key:z6Mkrhzh7Dpyc6nmn6437fzder1UXKa4wwoug1J2qPciUvHW)",
+        "payee": "domain cleverbridge.com",
+        "amount": "890.00 EUR",
+        "purpose": "saas_renewal",
+        "reasonLabel": "From your agent:",
+        "reason": "Renewing Figma for the design team, invoice INV-0412",
+        "po": "PO-1042",
+        "invoice": ""
+      },
+      "decision": {
+        "outcome": "The gate let it through.",
+        "reasons": [
+          {
+            "words": "nothing was wrong",
+            "code": "OK"
+          }
+        ]
+      },
+      "approver": null,
+      "timestamps": {
+        "createdAt": "2026-06-15 12:00:00 (Europe/Berlin)"
+      },
+      "recordHash": "441dc7fb56eba977ebc3c019529fef0c5925c00a2ba1f76ca91152b7b64f0426",
+      "chainPosition": "Record 1 of this mandate. Previous record 0000000000000000000000000000000000000000000000000000000000000000. Chain previous 0000000000000000000000000000000000000000000000000000000000000000.",
+      "dailyRoot": "Signed daily root 3ba1fa6ef6bc8fcee6f30b53e698571a07fd3d5af7bda5446212c1c89b36a86d for 2026-06-15, leaf 0 of 1.",
+      "verify": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkjLnJaP3JXxhB9wMLwK9gckq2UeFTEEApcgQv8JEkyF8e"
+    },
+    "de": {
+      "title": "Nachweis der Zahlungsfreigabe",
+      "footer": "Diese Seite ist eine Leseansicht; der signierte Datensatz ist der Beleg.",
+      "status": "lässt sich prüfen",
+      "mandate": {
+        "issuer": "did:web:example.test",
+        "caps": "EUR 2500.00 pro Zahlung; EUR 5000.00 pro P1M",
+        "payees": "domain cleverbridge.com (Cleverbridge)",
+        "purposes": "saas_renewal",
+        "fourEyes": "EUR 1500.00",
+        "validity": "2026-01-01 01:00:00 bis 2026-12-31 01:00:00 (Europe/Berlin)"
+      },
+      "intent": {
+        "agent": "Procurement Bot (did:key:z6Mkrhzh7Dpyc6nmn6437fzder1UXKa4wwoug1J2qPciUvHW)",
+        "payee": "domain cleverbridge.com",
+        "amount": "890.00 EUR",
+        "purpose": "saas_renewal",
+        "reasonLabel": "Begründung des Agenten:",
+        "reason": "Renewing Figma for the design team, invoice INV-0412",
+        "po": "PO-1042",
+        "invoice": ""
+      },
+      "decision": {
+        "outcome": "Die Prüfung hat durchgelassen.",
+        "reasons": [
+          {
+            "words": "nichts zu beanstanden",
+            "code": "OK"
+          }
+        ]
+      },
+      "approver": null,
+      "timestamps": {
+        "createdAt": "2026-06-15 12:00:00 (Europe/Berlin)"
+      },
+      "recordHash": "441dc7fb56eba977ebc3c019529fef0c5925c00a2ba1f76ca91152b7b64f0426",
+      "chainPosition": "Datensatz 1 dieser Vollmacht. Vorheriger Datensatz 0000000000000000000000000000000000000000000000000000000000000000. Ketten-Vorgänger 0000000000000000000000000000000000000000000000000000000000000000.",
+      "dailyRoot": "Signiertes Tages-Root 3ba1fa6ef6bc8fcee6f30b53e698571a07fd3d5af7bda5446212c1c89b36a86d für 2026-06-15, Blatt 0 von 1.",
+      "verify": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkjLnJaP3JXxhB9wMLwK9gckq2UeFTEEApcgQv8JEkyF8e"
+    }
+  },
+  "verification": {
+    "valid": true,
+    "errors": [],
+    "statement": "How to verify yourself: prokura-verify <file> --server-key did:key:z6MkjLnJaP3JXxhB9wMLwK9gckq2UeFTEEApcgQv8JEkyF8e"
+  }
+}

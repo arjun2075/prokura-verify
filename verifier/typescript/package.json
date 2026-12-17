@@ -1,7 +1,7 @@
 {
   "name": "@prokura/verify",
-  "version": "0.2.0",
-  "description": "Offline verifier for Prokura Nachweis exports, signed roots and checkpoints, and Merkle inclusion proofs.",
+  "version": "0.3.0",
+  "description": "Offline verifier for Prokura Nachweis exports, authorisation evidence, signed roots and checkpoints, and Merkle inclusion proofs.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
