@@ -152,6 +152,9 @@ const refusals: [unknown, unknown, string][] = [
   ["allow", "ABC", "INVALID_RECEIPT_ID"],
   ["allow", RID.toUpperCase(), "INVALID_RECEIPT_ID"],
   ["allow", null, "INVALID_RECEIPT_ID"],
+  // parity with the Python port after the \Z fix: a trailing newline is a refusal, not a lookup (SEP #329 / prokura-verify#17)
+  ["allow", RID + "\n", "INVALID_RECEIPT_ID"],
+  ["allow", RID + "\r\n", "INVALID_RECEIPT_ID"],
 ];
 for (const [doc, rid, code] of refusals) {
   test(`input refusal: ${code} (${String(rid).slice(0, 8)})`, () => {

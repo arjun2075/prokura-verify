@@ -783,7 +783,7 @@ def verify_nachweis(doc: Any, server_key: PinnedKeys = None) -> Dict[str, Any]:
 
 
 _TREE_HEADS = ("merkle-root/v1", "merkle-checkpoint/v1")
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX64 = re.compile(r"\A[0-9a-f]{64}\Z")  # \Z, not $: Python $ matches before a trailing newline, JS $ does not — ports must agree (SEP #329 / prokura-verify#17)
 
 
 def verify_root(doc: Dict[str, Any], server_key: PinnedKeys = None) -> Dict[str, Any]:
