@@ -161,3 +161,124 @@ for (const [doc, rid, code] of refusals) {
     assert.deepEqual(resolveReceipt(doc === "allow" ? allow() : doc, rid).codes, [code]);
   });
 }
+
+// --- Issue #17 follow-ups: "intent": null (§8.3) and a refId that is not a decision (§8.2) ---
+
+const EVENT_KINDS = ["approval", "rejection", "execution", "rail_status", "revocation", "delegation", "expiry"];
+
+const profile = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../../../fixtures/profiles/${name}`, import.meta.url), "utf8"));
+
+test("execution \"intent\": null is absent", () => {
+  // §2: null is the absence form, so an execution with "intent": null carries no own intent copy.
+  const f = profile("execution-intent-null.json");
+  const ex = f.export.records.find((r: any) => r.hash === f.receipt_id);
+  assert.ok(Object.hasOwn(ex, "intent") && ex.intent === null);
+  assert.equal(ex.intentHash, decision(allow()).intentHash);
+  const r = resolveReceipt(f.export, f.receipt_id);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.codes, []);
+  assert.equal(r.intent, "MATCH");
+  assert.deepEqual(r.drift, []);
+  assert.equal(r.record?.hash, "MATCH");
+});
+
+test("execution without an intent key is absent too", () => {
+  const d = allow();
+  const ex = execution(d);
+  delete ex.intent;
+  ex.hash = recordHash(ex);
+  const r = resolveReceipt(d, ex.hash);
+  assert.equal(r.ok, true);
+  assert.equal(r.intent, "MATCH");
+});
+
+test("execution \"intent\": null still checks the stored intent hashes", () => {
+  // Treating null as absent does not skip the execution's stored intentHash.
+  const f = profile("execution-intent-null.json");
+  const ex = f.export.records.find((r: any) => r.hash === f.receipt_id);
+  ex.intentHash = "sha256:" + "0".repeat(64);
+  ex.hash = recordHash(ex);
+  const r = resolveReceipt(f.export, ex.hash);
+  assert.deepEqual(r.codes, ["INTENT_HASH_MISMATCH"]);
+  assert.equal(r.intent, "MISMATCH");
+});
+
+for (const bad of ["edited", [], 1] as unknown[]) {
+  test(`execution intent that is not an object or null still mismatches: ${JSON.stringify(bad)}`, () => {
+    const d = allow();
+    const ex = execution(d);
+    ex.intent = structuredClone(ex.intent);
+    ex.intent.amount = "999.00";
+    if (bad !== "edited") ex.intent = bad;
+    ex.hash = recordHash(ex);
+    assert.deepEqual(resolveReceipt(d, ex.hash).codes, ["INTENT_HASH_MISMATCH"]);
+  });
+}
+
+test("a check record is a decision", () => {
+  const d = allow();
+  const check = d.records.find((r: any) => r.kind === "check" && r.decision === "allow");
+  const ex = execution(d);
+  ex.refId = check.id;
+  ex.hash = recordHash(ex);
+  assert.ok(!resolveReceipt(d, ex.hash).codes.includes("UNEXPECTED_REF_KIND"));
+});
+
+test("ref to a copy of the execution is UNEXPECTED_REF_KIND", () => {
+  // EslaM-X's probe on #17: this used to resolve ok with decision.kind "execution".
+  const f = profile("ref-not-decision.json");
+  const r = resolveReceipt(f.export, f.receipt_id);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.codes, ["UNEXPECTED_REF_KIND"]);
+  assert.equal(r.decision?.kind, "execution");
+  assert.equal(r.record?.hash, "MATCH");
+  assert.equal(r.reached[0].hash, "MATCH");
+});
+
+for (const kind of EVENT_KINDS) {
+  test(`ref to an event kind is UNEXPECTED_REF_KIND: ${kind}`, () => {
+    const d = allow();
+    const target = structuredClone(decision(d));
+    target.id = "01M8C9B7ZZTARGETNOTDECISION";
+    target.kind = kind;
+    target.hash = recordHash(target);
+    d.records.push(target);
+    const ex = execution(d);
+    ex.refId = target.id;
+    ex.hash = recordHash(ex);
+    const r = resolveReceipt(d, ex.hash);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.codes, ["UNEXPECTED_REF_KIND"]);
+  });
+}
+
+test("UNEXPECTED_REF_KIND comes before REF_HASH_MISMATCH", () => {
+  const d = allow();
+  const target = structuredClone(execution(d));
+  target.id = "01M8C9B7ZZCOPYOFEXECUTION0";
+  target.hash = recordHash(target);
+  target.railStatus = "edited";
+  d.records.push(target);
+  const ex = execution(d);
+  ex.refId = target.id;
+  ex.hash = recordHash(ex);
+  assert.deepEqual(resolveReceipt(d, ex.hash).codes, ["UNEXPECTED_REF_KIND", "REF_HASH_MISMATCH"]);
+});
+
+test("later refs are not checked for kind", () => {
+  // §8.2 checks the record the execution's refId names; further refs are only recomputed.
+  const d = allow();
+  const dec = decision(d);
+  const later = structuredClone(execution(d));
+  later.id = "01M8C9B7ZZLATEREVENTRECORD0";
+  later.refId = null;
+  later.hash = recordHash(later);
+  d.records.push(later);
+  dec.refId = later.id;
+  dec.hash = recordHash(dec);
+  const r = resolveReceipt(d, RID);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.codes, []);
+  assert.deepEqual(r.reached.map((x) => x.kind), ["pay", "execution"]);
+});

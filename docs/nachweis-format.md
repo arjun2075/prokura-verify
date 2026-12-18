@@ -374,11 +374,11 @@ A checkout or receipt that follows the VAR/1 proposal ([ACP issue #329](https://
 
 ### 8.2 Every record reached from the id is recomputed
 
-`refId` on the execution must name exactly one record in the export: the decision. From there every further `refId` is followed while it resolves inside the export. **Each record reached is recomputed with §3.2**, not only the one the id names; any difference is `REF_HASH_MISMATCH`. A `refId` that points outside the export ends the walk and is reported as `EXTERNAL`, not as a failure (an export is a slice, as in §3.3).
+`refId` on the execution must name exactly one record in the export: the decision. That record is a decision when its `kind` is `check` or `pay`. The other kinds are events: `approval` and `rejection` refer to a step-up decision, and `execution`, `rail_status`, `revocation`, `delegation` and `expiry` are events too (§2). A `refId` that names a record of any other kind, or a record with no `kind`, is `UNEXPECTED_REF_KIND`. The records reached after it are not checked for their kind. From there every further `refId` is followed while it resolves inside the export. **Each record reached is recomputed with §3.2**, not only the one the id names; any difference is `REF_HASH_MISMATCH`. A `refId` that points outside the export ends the walk and is reported as `EXTERNAL`, not as a failure (an export is a slice, as in §3.3).
 
 ### 8.3 The intent hash is derived, not compared
 
-`intentHash` is computed from `decision.intent` with §3.4. It must equal the `intentHash` stored on the execution and on the decision, and, when the execution carries its own `intent`, the hash derived from that too. Comparing the two stored `intentHash` strings with each other is not enough: both can be left untouched while the intent is edited.
+`intentHash` is computed from `decision.intent` with §3.4. It must equal the `intentHash` stored on the execution and on the decision, and, when the execution carries its own `intent` object, the hash derived from that too. An execution whose `intent` is `null` carries no own intent copy, because `null` is the absence form (§2), so only the two stored `intentHash` values are checked against the derived hash. Comparing the two stored `intentHash` strings with each other is not enough: both can be left untouched while the intent is edited.
 
 ### 8.4 Drift (optional layer)
 
@@ -397,12 +397,15 @@ Only when §8.3 matched, the execution is compared with the approved intent, fie
 | `REF_MISSING` | the execution's `refId` is absent or not in the export |
 | `AMBIGUOUS_REF` | a `refId` names more than one record |
 | `REF_CYCLE` | following `refId` returns to a record already reached |
+| `UNEXPECTED_REF_KIND` | the record the execution's `refId` names is not a decision (`check` or `pay`, §8.2) |
 | `REF_HASH_MISMATCH` | a record reached from the id does not recompute to its `hash` |
 | `INTENT_MISSING` | the decision has no `intent` object |
 | `INTENT_HASH_MISMATCH` | an `intentHash` differs from the one derived from the intent |
 | `AMOUNT_DRIFT`, `CURRENCY_DRIFT`, `RAIL_DRIFT`, `PAYEE_DRIFT` | §8.4 |
 
 `ok` is true when there is no code. Codes come in the order of the steps above.
+
+These are outcomes of resolving a `receipt_id`. They are not gate reason codes: the closed list in [reason-codes.md](reason-codes.md) is unchanged, and no record carries a resolution code in `reasons`.
 
 ### 8.6 What this does not check
 
