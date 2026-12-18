@@ -161,3 +161,12 @@ def test_id_of_a_decision_record():
 ])
 def test_input_refusals(doc, rid, code):
     assert resolve_receipt(allow() if doc == "allow" else doc, rid)["codes"] == [code]
+
+
+@pytest.mark.parametrize("rid", [RID + "\n", RID + "\r\n"])
+def test_receipt_id_trailing_newline_is_invalid(rid):
+    # §8: the id is exactly 64 hex characters. Python re `$` matches before a
+    # trailing newline, so `RID + "\n"` used to slip past the gate and come back
+    # as RECORD_NOT_FOUND while the TypeScript port refuses it — the ports must
+    # agree (SEP #329 / prokura-verify#17).
+    assert resolve_receipt(allow(), rid)["codes"] == ["INVALID_RECEIPT_ID"]
