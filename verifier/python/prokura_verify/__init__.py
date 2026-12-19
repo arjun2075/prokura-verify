@@ -1219,6 +1219,10 @@ _RECEIPT_BOUNDARY = (
     "no signature, credential, revocation or gate check (run verify_nachweis with a pinned key for signatures)"
 )
 _DRIFT_FIELDS = ("amount", "currency", "rail")
+# §8.2: the kinds that are a decision. The gate writes its decisions as `check` and `pay`
+# records; approval, rejection, execution, rail_status, revocation, delegation and expiry
+# are events (§2), so an execution whose refId names one of those does not reach a decision.
+_DECISION_KINDS = ("check", "pay")
 _MISSING = object()
 
 
@@ -1298,6 +1302,8 @@ def resolve_receipt(export: Any, receipt_id: Any, drift: bool = True) -> Dict[st
         codes.append("AMBIGUOUS_REF")
         return out
     dec = hits[0]
+    # §8.2: the record the execution's refId names must be a decision.
+    ref_kind_ok = dec.get("kind") in _DECISION_KINDS
     ref_mismatch = False
     seen = {ex["id"]} if isinstance(ex.get("id"), str) else set()
     cur: Optional[Dict[str, Any]] = dec
@@ -1321,6 +1327,8 @@ def resolve_receipt(export: Any, receipt_id: Any, drift: bool = True) -> Dict[st
             out["reached"].append({"id": nxt, "kind": None, "hash": "EXTERNAL"})
             break
         cur = found[0]
+    if not ref_kind_ok:
+        codes.append("UNEXPECTED_REF_KIND")
     if ref_mismatch:
         codes.append("REF_HASH_MISMATCH")
     out["decision"] = {
@@ -1336,7 +1344,8 @@ def resolve_receipt(export: Any, receipt_id: Any, drift: bool = True) -> Dict[st
         out["intent"] = "MISMATCH"
     else:
         intent_ok = _derived_intent_matches(ex, approved) and _derived_intent_matches(dec, approved)
-        if "intent" in ex:
+        # §8.3: "intent": null is the absence form (§2), not an intent object to derive from.
+        if ex.get("intent") is not None:
             intent_ok = intent_ok and _derived_intent_matches(ex, ex.get("intent"))
         out["intent"] = "MATCH" if intent_ok else "MISMATCH"
         if not intent_ok:

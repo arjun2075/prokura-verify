@@ -907,6 +907,10 @@ const RECEIPT_BOUNDARY =
   "recomputes every record reached from the id and derives the intent hash; " +
   "no signature, credential, revocation or gate check (run verify_nachweis with a pinned key for signatures)";
 const DRIFT_FIELDS = ["amount", "currency", "rail"] as const;
+// §8.2: the kinds that are a decision. The gate writes its decisions as `check` and `pay`
+// records; approval, rejection, execution, rail_status, revocation, delegation and expiry
+// are events (§2), so an execution whose refId names one of those does not reach a decision.
+const DECISION_KINDS: readonly unknown[] = ["check", "pay"];
 const MISSING = Symbol("missing");
 
 type Obj = Record<string, unknown>;
@@ -996,6 +1000,8 @@ export function resolveReceipt(exportDoc: unknown, receiptId: unknown, opts: { d
     return out;
   }
   const dec = hits[0];
+  // §8.2: the record the execution's refId names must be a decision.
+  const refKindOk = DECISION_KINDS.includes(dec.kind);
   let refMismatch = false;
   const seen = new Set<string>(typeof ex.id === "string" ? [ex.id] : []);
   let cur: Obj | undefined = dec;
@@ -1021,6 +1027,7 @@ export function resolveReceipt(exportDoc: unknown, receiptId: unknown, opts: { d
     }
     cur = found[0];
   }
+  if (!refKindOk) codes.push("UNEXPECTED_REF_KIND");
   if (refMismatch) codes.push("REF_HASH_MISMATCH");
   out.decision = {
     id: val(dec, "id"), kind: val(dec, "kind"), decision: val(dec, "decision"),
@@ -1034,7 +1041,9 @@ export function resolveReceipt(exportDoc: unknown, receiptId: unknown, opts: { d
     out.intent = "MISMATCH";
   } else {
     let intentOk = derivedIntentMatches(ex, approved) && derivedIntentMatches(dec, approved);
-    if (Object.hasOwn(ex, "intent")) intentOk = intentOk && derivedIntentMatches(ex, ex.intent);
+    // §8.3: "intent": null is the absence form (§2), not an intent object to derive from.
+    // (val() reads an absent key as null, so an absent intent is treated the same way.)
+    if (val(ex, "intent") !== null) intentOk = intentOk && derivedIntentMatches(ex, ex.intent);
     out.intent = intentOk ? "MATCH" : "MISMATCH";
     if (!intentOk) codes.push("INTENT_HASH_MISMATCH");
   }
