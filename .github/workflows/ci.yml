@@ -56,6 +56,30 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run example -- --offline
+  prokura-guard:
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { node: [20, 22] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ matrix.node }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ./verifier/python
+      - run: npm --prefix verifier/typescript ci
+      - run: npm --prefix guard ci
+      - run: npm --prefix guard run typecheck
+      - run: npm --prefix guard test
+      - run: npm --prefix guard run build
+      - run: npm --prefix examples/openai-agents-sdk ci
+      - run: npm --prefix examples/openai-agents-sdk run typecheck
+      - run: npm --prefix examples/openai-agents-sdk run demo
+      - run: npm --prefix examples/stripe-agent-toolkit ci
+      - run: npm --prefix examples/stripe-agent-toolkit run typecheck
+      - run: npm --prefix examples/stripe-agent-toolkit run demo
+      - run: npm --prefix examples/vercel-ai-sdk ci
+      - run: npm --prefix examples/vercel-ai-sdk run typecheck
+      - run: npm --prefix examples/vercel-ai-sdk run demo
   versions:
     runs-on: ubuntu-latest
     steps:

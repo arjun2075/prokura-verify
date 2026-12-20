@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `prokura-guard`: a zero-signup local CLI that wraps any stdio MCP server, enforces a deterministic spending mandate on `tools/call`, and writes a hash-chained Nachweis that `prokura-verify` checks offline. Keys stay on the machine.
+- Framework examples under `examples/openai-agents-sdk/`, `examples/stripe-agent-toolkit/` and `examples/vercel-ai-sdk/`. Independent wrappers, not official partnerships.
+
 ## 0.3.1 (2026-12-20)
 
 The version in this repository is 0.3.1: `server.json`, the Python package and the TypeScript package. The git tag and the GitHub release are created after this change is merged.
