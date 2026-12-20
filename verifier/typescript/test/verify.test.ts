@@ -307,39 +307,59 @@ test("key rotation: each record is checked against the key valid at its createdA
   assert.equal(verifyNachweis(t, { serverKey: ring }).ok, false);
 });
 
+test("key rotation fixture: lookup at validFrom and at the rotation instant", () => {
+  const d = fx("synthetic-rotation.json");
+  const [retired, active] = d.serverKeys;
+  const fallback = "did:key:fallback";
+  assert.equal(d.records[0].createdAt, "2026-02-01T09:00:00.000Z");
+  assert.equal(d.records[1].createdAt, "2026-02-01T11:00:00.000Z");
+  assert.equal(retired.validUntil, active.validFrom);
+  assert.equal(retired.validUntil, "2026-02-01T10:00:00.000Z");
+  assert.equal(serverKeyAt(d.serverKeys, retired.validFrom, fallback), retired.id);
+  assert.equal(serverKeyAt(d.serverKeys, "2026-02-01T09:59:59.999Z", fallback), retired.id);
+  assert.equal(serverKeyAt(d.serverKeys, retired.validUntil, fallback), active.id);
+  assert.equal(serverKeyAt(d.serverKeys, active.validFrom, fallback), active.id);
+  assert.equal(serverKeyAt(d.serverKeys, "2026-02-01T10:00:00.001Z", fallback), active.id);
+});
+
+test("rotation boundary Nachweis: records at validFrom and at validUntil verify", () => {
+  const d = fx("synthetic-rotation-boundary.json");
+  const ring = d.serverKeys.map((k: any) => k.id);
+  const [retired, active] = d.serverKeys;
+  assert.equal(d.records.length, 4);
+  assert.equal(d.records[0].createdAt, retired.validFrom);
+  assert.equal(d.records[2].createdAt, retired.validUntil);
+  assert.equal(d.records[2].createdAt, active.validFrom);
+  assert.equal(serverKeyAt(d.serverKeys, d.records[0].createdAt, d.server), retired.id);
+  assert.equal(serverKeyAt(d.serverKeys, d.records[1].createdAt, d.server), retired.id);
+  assert.equal(serverKeyAt(d.serverKeys, d.records[2].createdAt, d.server), active.id);
+  assert.equal(serverKeyAt(d.serverKeys, d.records[3].createdAt, d.server), active.id);
+  const r = verifyNachweis(d, { serverKey: ring });
+  assert.equal(r.ok, true, JSON.stringify(r, null, 2));
+  assert.equal(r.serverKeys, "OK");
+  assert.equal(r.exportProof, "OK");
+  for (const rec of r.records) {
+    assert.equal(rec.hash, "OK");
+    assert.equal(rec.signature, "OK");
+  }
+  // Pinning only the current key rejects the records signed by the retired key,
+  // including the one written at that key's validFrom. The record at validUntil
+  // belongs to the active key.
+  const cur = verifyNachweis(d, { serverKey: d.server });
+  assert.equal(cur.ok, false);
+  assert.match(String(cur.records[0].signature), /^FAIL/);
+  assert.match(String(cur.records[1].signature), /^FAIL/);
+  assert.equal(cur.records[2].signature, "OK");
+  assert.equal(cur.records[3].signature, "OK");
+});
+
 // §4: a window contains createdAt when validFrom <= createdAt < validUntil.
-// The instant at validUntil is outside that window: the next window when one
-// starts there, otherwise the fallback server key. validUntil null is the
-// active key and has no end (docs/nachweis-format.md §4).
-const windowOld = "did:key:old";
-const windowNew = "did:key:new";
-const windowFallback = "did:key:server";
-const closedWindows = [
-  { id: windowOld, validFrom: "2026-02-01T10:00:00.000Z", validUntil: "2026-02-01T11:00:00.000Z" },
-  { id: windowNew, validFrom: "2026-02-01T11:00:00.000Z", validUntil: "2026-02-01T12:00:00.000Z" },
-];
-const openWindows = [
-  { id: windowOld, validFrom: "2026-02-01T10:00:00.000Z", validUntil: "2026-02-01T11:00:00.000Z" },
-  { id: windowNew, validFrom: "2026-02-01T11:00:00.000Z", validUntil: null },
-];
-const windowBoundaryCases: Array<[string, unknown, string, string]> = [
-  ["1ms-before-start", closedWindows, "2026-02-01T09:59:59.999Z", windowFallback],
-  ["at-start", closedWindows, "2026-02-01T10:00:00.000Z", windowOld],
-  ["1ms-after-start", closedWindows, "2026-02-01T10:00:00.001Z", windowOld],
-  ["1ms-before-end", closedWindows, "2026-02-01T10:59:59.999Z", windowOld],
-  ["at-end-belongs-to-next-window", closedWindows, "2026-02-01T11:00:00.000Z", windowNew],
-  ["1ms-after-shared-boundary", closedWindows, "2026-02-01T11:00:00.001Z", windowNew],
-  ["1ms-before-final-end", closedWindows, "2026-02-01T11:59:59.999Z", windowNew],
-  ["at-final-end", closedWindows, "2026-02-01T12:00:00.000Z", windowFallback],
-  ["1ms-after-final-end", closedWindows, "2026-02-01T12:00:00.001Z", windowFallback],
-  ["open-1ms-before-start", openWindows, "2026-02-01T10:59:59.999Z", windowOld],
-  ["open-at-start", openWindows, "2026-02-01T11:00:00.000Z", windowNew],
-  ["open-1ms-after-start", openWindows, "2026-02-01T11:00:00.001Z", windowNew],
-  ["open-window-has-no-end", openWindows, "2026-03-01T00:00:00.000Z", windowNew],
-];
-for (const [name, keys, createdAt, expected] of windowBoundaryCases) {
-  test(`serverKeyAt §4 boundary: ${name}`, () => {
-    assert.equal(serverKeyAt(keys, createdAt, windowFallback), expected);
+// Cases live in fixtures/server-key-window-vectors.json so both verifiers share
+// one corpus (docs/nachweis-format.md §4).
+const windowVectors = fx("server-key-window-vectors.json");
+for (const v of windowVectors.vectors) {
+  test(`serverKeyAt §4 boundary: ${v.id}`, () => {
+    assert.equal(serverKeyAt(windowVectors.rings[v.ring], v.createdAt, windowVectors.fallback), v.expected);
   });
 }
 
@@ -631,7 +651,7 @@ const NOT_COMPARED =
   "NOT_COMPARED (revocation M1-REVOKE omits receivedAt and revocationSeq)";
 
 test("exports written before the receipt fields have no revocation-read check", () => {
-  const names = [...REAL, "synthetic-chain.json", "synthetic-parent-revocation.json", "synthetic-rotation.json"];
+  const names = [...REAL, "synthetic-chain.json", "synthetic-parent-revocation.json", "synthetic-rotation.json", "synthetic-rotation-boundary.json"];
   for (const name of names) {
     const d = fx(name);
     const r = verifyNachweis(d, { serverKey: d.server ?? SERVER });
