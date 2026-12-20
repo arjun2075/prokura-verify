@@ -1,0 +1,185 @@
+{
+  "format": "nachweis/v1",
+  "exportedAt": "2026-02-01T12:00:00.000Z",
+  "subject": "K0",
+  "records": [
+    {
+      "mandateId": "M1",
+      "agentId": "did:key:example-agent",
+      "principalId": "did:web:example.org",
+      "rail": "mollie",
+      "amount": "9.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.org"
+      },
+      "id": "K0",
+      "kind": "check",
+      "decision": "allow",
+      "reasons": [
+        "OK"
+      ],
+      "railRef": null,
+      "railStatus": null,
+      "refId": null,
+      "stepUp": null,
+      "gateState": {
+        "now": "2026-01-01T00:00:00.000Z"
+      },
+      "intent": {
+        "amount": "9.00",
+        "currency": "EUR",
+        "payee": {
+          "type": "domain",
+          "value": "example.org"
+        },
+        "purpose": "software",
+        "rail": "mollie"
+      },
+      "intentHash": "sha256:0177c57a3f8a3dd35b0003c357f78fbb42c60ecd10253330c7105f601ac18bdf",
+      "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "hash": "1f77355aaadac6b06a19dfe82737a2aac5dc5ddcb6259bdc9ef888f6f1047be0",
+      "signature": "sjBESySheXXBMKHVBjKU9l33P5flSM8nTY0C6CEh9Mzd5Z1x9_4Mg5AuXYbMxs9GclQucgtM351yAZuGVwr7AQ=="
+    },
+    {
+      "mandateId": "M1",
+      "agentId": "did:key:example-agent",
+      "principalId": "did:web:example.org",
+      "rail": "mollie",
+      "amount": "9.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.org"
+      },
+      "id": "K1",
+      "kind": "check",
+      "decision": "allow",
+      "reasons": [
+        "OK"
+      ],
+      "railRef": null,
+      "railStatus": null,
+      "refId": null,
+      "stepUp": null,
+      "gateState": {
+        "now": "2026-02-01T09:00:00.000Z"
+      },
+      "intent": {
+        "amount": "9.00",
+        "currency": "EUR",
+        "payee": {
+          "type": "domain",
+          "value": "example.org"
+        },
+        "purpose": "software",
+        "rail": "mollie"
+      },
+      "intentHash": "sha256:0177c57a3f8a3dd35b0003c357f78fbb42c60ecd10253330c7105f601ac18bdf",
+      "prevHash": "1f77355aaadac6b06a19dfe82737a2aac5dc5ddcb6259bdc9ef888f6f1047be0",
+      "createdAt": "2026-02-01T09:00:00.000Z",
+      "hash": "36d9c225b1b57ef43815961038a066794d40ddacf55813cce29a7360dd8b510c",
+      "signature": "6mo0RBLmrLaJ0-IXxmtBhcJLS5EJB5eXTRNxzSdJOcfnr70atIoyXazgsrDIs4obL0mYFxueYyPe33ZUizrgBg=="
+    },
+    {
+      "mandateId": "M1",
+      "agentId": "did:key:example-agent",
+      "principalId": "did:web:example.org",
+      "rail": "mollie",
+      "amount": "9.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.org"
+      },
+      "id": "KB",
+      "kind": "check",
+      "decision": "allow",
+      "reasons": [
+        "OK"
+      ],
+      "railRef": null,
+      "railStatus": null,
+      "refId": null,
+      "stepUp": null,
+      "gateState": {
+        "now": "2026-02-01T10:00:00.000Z"
+      },
+      "intent": {
+        "amount": "9.00",
+        "currency": "EUR",
+        "payee": {
+          "type": "domain",
+          "value": "example.org"
+        },
+        "purpose": "software",
+        "rail": "mollie"
+      },
+      "intentHash": "sha256:0177c57a3f8a3dd35b0003c357f78fbb42c60ecd10253330c7105f601ac18bdf",
+      "prevHash": "36d9c225b1b57ef43815961038a066794d40ddacf55813cce29a7360dd8b510c",
+      "createdAt": "2026-02-01T10:00:00.000Z",
+      "hash": "9d9a22ed9ea3604265704498b760aa63d72fc89bb716ced3f1e019646d0c62d6",
+      "signature": "WpZYA-SGx5wv2KZz4LlXt-5WfCKKc21fLjiKoYhgPYVvzExOPDCtCqfFL6TP6sKJ7_9Q2yKA4lYF_pWbTW0wCA=="
+    },
+    {
+      "mandateId": "M1",
+      "agentId": "did:key:example-agent",
+      "principalId": "did:web:example.org",
+      "rail": "mollie",
+      "amount": "9.00",
+      "currency": "EUR",
+      "payee": {
+        "type": "domain",
+        "value": "example.org"
+      },
+      "id": "K2",
+      "kind": "check",
+      "decision": "allow",
+      "reasons": [
+        "OK"
+      ],
+      "railRef": null,
+      "railStatus": null,
+      "refId": null,
+      "stepUp": null,
+      "gateState": {
+        "now": "2026-02-01T11:00:00.000Z"
+      },
+      "intent": {
+        "amount": "9.00",
+        "currency": "EUR",
+        "payee": {
+          "type": "domain",
+          "value": "example.org"
+        },
+        "purpose": "software",
+        "rail": "mollie"
+      },
+      "intentHash": "sha256:0177c57a3f8a3dd35b0003c357f78fbb42c60ecd10253330c7105f601ac18bdf",
+      "prevHash": "9d9a22ed9ea3604265704498b760aa63d72fc89bb716ced3f1e019646d0c62d6",
+      "createdAt": "2026-02-01T11:00:00.000Z",
+      "hash": "cf1e97f8ceee1d42a6934e75e5dc657f254485dd1298556cf69fd6a4043fbbf5",
+      "signature": "ZHt72A7JqRV1IOCmejsiq7_4_bfojSgNwQxX_HeZukIDwwCcVaR_FqaEcwbRiW3cA-K1rqjohiZdzoN_11YcAw=="
+    }
+  ],
+  "server": "did:key:z6MkqGQ8txCBVspbV2sMg4S8S4D8bgDoF26hiHhx6yYxmxXx",
+  "serverKeys": [
+    {
+      "id": "did:key:z6MkjoM55PXgvs1Mct12VFHSFEvS2nR67QH1tVZ1x1QCoeBp",
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "validUntil": "2026-02-01T10:00:00.000Z"
+    },
+    {
+      "id": "did:key:z6MkqGQ8txCBVspbV2sMg4S8S4D8bgDoF26hiHhx6yYxmxXx",
+      "validFrom": "2026-02-01T10:00:00.000Z",
+      "validUntil": null
+    }
+  ],
+  "proof": {
+    "type": "Ed25519Canonical",
+    "verificationMethod": "did:key:z6MkqGQ8txCBVspbV2sMg4S8S4D8bgDoF26hiHhx6yYxmxXx",
+    "signature": "4wSxvtF0RTkh0AdLWs3yRpqzywn-jThtysXoAAQ_5vj9BfkaHn9EOculDfKrTiRify40azFfQBgccHlCHK9jCw=="
+  }
+}
