@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prokura-verify"
-version = "0.3.0"
+version = "0.3.1"
 description = "Offline verifier for Prokura Nachweis exports, authorisation evidence, signed roots and checkpoints, and Merkle inclusion proofs."
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
