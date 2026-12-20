@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 (2026-12-20)
+
+The version in this repository is 0.3.1: `server.json`, the Python package and the TypeScript package. The git tag and the GitHub release are created after this change is merged.
+
+- Python `HEX64` is anchored with `\A…\Z`, so a trailing newline is refused the same way as in the TypeScript port. Python `re` `$` also matches immediately before a trailing newline, so a 64-hex `receipt_id` with a trailing `\n` used to pass the id gate and return `RECORD_NOT_FOUND` while TypeScript returned `INVALID_RECEIPT_ID`. The same pattern also guarded `recordHash`, the inclusion `root` and `auditPath` entries. Tests on both ports pin `\n` and `\r\n` as `INVALID_RECEIPT_ID`. Follows [PR #26](https://github.com/prokura-network/prokura-verify/pull/26) and [issue #17](https://github.com/prokura-network/prokura-verify/issues/17).
+- An execution whose `intent` is `null` is treated as having no own intent copy, because `null` is the absence form (§2, §8.3). The resolver no longer derives a hash from it. The `intentHash` stored on the execution and on the decision is still checked against the hash derived from `decision.intent`. An execution `intent` that is present but is neither an object nor `null` is still `INTENT_HASH_MISMATCH`. Vector: `fixtures/profiles/execution-intent-null.json`. Follows [PR #28](https://github.com/prokura-network/prokura-verify/pull/28) and [issue #17](https://github.com/prokura-network/prokura-verify/issues/17).
+- When the record named by an execution's `refId` is not a `check` or `pay` decision, the resolver reports `UNEXPECTED_REF_KIND` (§8.2, §8.5). `approval`, `rejection`, `execution`, `rail_status`, `revocation`, `delegation`, `expiry`, and a record with no `kind` are events. The walk, recomputation, intent and drift checks continue, so other codes stay visible. `UNEXPECTED_REF_KIND` is a resolver outcome, not a gate reason code. Vector: `fixtures/profiles/ref-not-decision.json`. Follows [PR #28](https://github.com/prokura-network/prokura-verify/pull/28).
+
 ## 0.3.0 (2026-12-17)
 
 The version in this repository is 0.3.0: `server.json`, the Python package and the TypeScript package. The git tag and the GitHub release are created after this change is merged.
