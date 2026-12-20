@@ -161,3 +161,127 @@ def test_id_of_a_decision_record():
 ])
 def test_input_refusals(doc, rid, code):
     assert resolve_receipt(allow() if doc == "allow" else doc, rid)["codes"] == [code]
+
+
+@pytest.mark.parametrize("rid", [RID + "\n", RID + "\r\n"])
+def test_receipt_id_trailing_newline_is_invalid(rid):
+    # §8: the id is exactly 64 hex characters. Python re `$` matches before a
+    # trailing newline, so `RID + "\n"` used to slip past the gate and come back
+    # as RECORD_NOT_FOUND while the TypeScript port refuses it — the ports must
+    # agree (SEP #329 / prokura-verify#17).
+    assert resolve_receipt(allow(), rid)["codes"] == ["INVALID_RECEIPT_ID"]
+
+
+# --- Issue #17 follow-ups: "intent": null (§8.3) and a refId that is not a decision (§8.2) ---
+
+EVENT_KINDS = ["approval", "rejection", "execution", "rail_status", "revocation", "delegation", "expiry"]
+
+
+def profile(name):
+    return json.loads((FIX / "profiles" / name).read_text(encoding="utf-8"))
+
+
+def test_execution_intent_null_is_absent():
+    """§2: null is the absence form, so an execution with "intent": null carries no own intent copy."""
+    f = profile("execution-intent-null.json")
+    ex = next(r for r in f["export"]["records"] if r["hash"] == f["receipt_id"])
+    assert "intent" in ex and ex["intent"] is None
+    assert ex["intentHash"] == decision(allow())["intentHash"]
+    r = resolve_receipt(f["export"], f["receipt_id"])
+    assert r["ok"] is True and r["codes"] == []
+    assert r["intent"] == "MATCH" and r["drift"] == []
+    assert r["record"]["hash"] == "MATCH"
+
+
+def test_execution_without_intent_key_is_absent_too():
+    d = allow()
+    ex = execution(d)
+    del ex["intent"]
+    ex["hash"] = record_hash(ex)
+    r = resolve_receipt(d, ex["hash"])
+    assert r["ok"] is True and r["intent"] == "MATCH"
+
+
+def test_execution_intent_null_still_checks_the_stored_intent_hashes():
+    """Treating null as absent does not skip the execution's stored intentHash."""
+    f = profile("execution-intent-null.json")
+    ex = next(r for r in f["export"]["records"] if r["hash"] == f["receipt_id"])
+    ex["intentHash"] = "sha256:" + "0" * 64
+    ex["hash"] = record_hash(ex)
+    r = resolve_receipt(f["export"], ex["hash"])
+    assert r["codes"] == ["INTENT_HASH_MISMATCH"] and r["intent"] == "MISMATCH"
+
+
+@pytest.mark.parametrize("bad", ["edited", [], 1])
+def test_execution_intent_that_is_not_an_object_or_null_still_mismatches(bad):
+    d = allow()
+    ex = execution(d)
+    ex["intent"] = copy.deepcopy(ex["intent"])
+    ex["intent"]["amount"] = "999.00"
+    if bad != "edited":
+        ex["intent"] = bad
+    ex["hash"] = record_hash(ex)
+    assert resolve_receipt(d, ex["hash"])["codes"] == ["INTENT_HASH_MISMATCH"]
+
+
+def test_check_record_is_a_decision():
+    d = allow()
+    check = next(r for r in d["records"] if r["kind"] == "check" and r["decision"] == "allow")
+    ex = execution(d)
+    ex["refId"] = check["id"]
+    ex["hash"] = record_hash(ex)
+    assert "UNEXPECTED_REF_KIND" not in resolve_receipt(d, ex["hash"])["codes"]
+
+
+def test_ref_to_a_copy_of_the_execution_is_unexpected_ref_kind():
+    """EslaM-X's probe on #17: this used to resolve ok with decision.kind "execution"."""
+    f = profile("ref-not-decision.json")
+    r = resolve_receipt(f["export"], f["receipt_id"])
+    assert r["ok"] is False and r["codes"] == ["UNEXPECTED_REF_KIND"]
+    assert r["decision"]["kind"] == "execution"
+    assert r["record"]["hash"] == "MATCH" and r["reached"][0]["hash"] == "MATCH"
+
+
+@pytest.mark.parametrize("kind", EVENT_KINDS)
+def test_ref_to_an_event_kind_is_unexpected_ref_kind(kind):
+    d = allow()
+    dec = decision(d)
+    target = copy.deepcopy(dec)
+    target["id"] = "01M8C9B7ZZTARGETNOTDECISION"
+    target["kind"] = kind
+    target["hash"] = record_hash(target)
+    d["records"].append(target)
+    ex = execution(d)
+    ex["refId"] = target["id"]
+    ex["hash"] = record_hash(ex)
+    r = resolve_receipt(d, ex["hash"])
+    assert r["ok"] is False and r["codes"] == ["UNEXPECTED_REF_KIND"]
+
+
+def test_unexpected_ref_kind_comes_before_ref_hash_mismatch():
+    d = allow()
+    target = copy.deepcopy(execution(d))
+    target["id"] = "01M8C9B7ZZCOPYOFEXECUTION0"
+    target["hash"] = record_hash(target)
+    target["railStatus"] = "edited"
+    d["records"].append(target)
+    ex = execution(d)
+    ex["refId"] = target["id"]
+    ex["hash"] = record_hash(ex)
+    assert resolve_receipt(d, ex["hash"])["codes"] == ["UNEXPECTED_REF_KIND", "REF_HASH_MISMATCH"]
+
+
+def test_later_refs_are_not_checked_for_kind():
+    """§8.2 checks the record the execution's refId names; further refs are only recomputed."""
+    d = allow()
+    dec = decision(d)
+    later = copy.deepcopy(execution(d))
+    later["id"] = "01M8C9B7ZZLATEREVENTRECORD0"
+    later["refId"] = None
+    later["hash"] = record_hash(later)
+    d["records"].append(later)
+    dec["refId"] = later["id"]
+    dec["hash"] = record_hash(dec)
+    r = resolve_receipt(d, RID)
+    assert r["ok"] is True and r["codes"] == []
+    assert [x["kind"] for x in r["reached"]] == ["pay", "execution"]

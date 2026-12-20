@@ -12,6 +12,7 @@ Two independent implementations of [`../docs/nachweis-format.md`](../docs/nachwe
 | `format` | What is checked |
 |---|---|
 | `nachweis/v1` | every record's hash, chain links, server signature, intent hash and agent signature, and the export proof (§3, §4). When §2.4 fields are present, their shape and the revocation-read ordering (§3.8) |
+| `authorisation-evidence/v1` | one decision: record hash, chain block, server and agent signatures, the approval when present, and daily-root inclusion when `dailyRoot` is present (§9). `dailyRoot: null` is `NOT_COMPARED` and does not fail the file. The `verification` hint is ignored. A view that disagrees with the signed fields we recompute is `DISAGREES` and does not fail the signed checks |
 | `merkle-root/v1`, `merkle-checkpoint/v1` | the signature on a daily root or hourly checkpoint (§6) |
 | `merkle-proof/v1`, `merkle-checkpoint-proof/v1` | the signed root or checkpoint inside, and that the record is in its tree (§5). Add `--record-hash` with the record's `hash` from your Nachweis to bind the proof to that record. |
 
