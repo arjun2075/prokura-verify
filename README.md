@@ -16,7 +16,8 @@ This repository is the part you can check without trusting us. The gate and the 
 | [`docs/reason-codes.md`](docs/reason-codes.md) | The closed list of reason codes and the decision rule |
 | [`docs/tool-annotations.md`](docs/tool-annotations.md) | What each MCP tool does, and its annotations |
 | [`verifier/`](verifier) | Offline verifiers in Python and TypeScript, tested against real demo exports and a real signed root |
-| [`examples/`](examples) | TypeScript and Python scripts that drive the public demo over MCP |
+| [`examples/`](examples) | TypeScript and Python scripts that drive the public demo over MCP, plus local framework wrappers |
+| [`guard/`](guard) | `prokura-guard`: wrap any local stdio MCP server with a spending mandate, no signup |
 | [`integrations/`](integrations) | Where Prokura fits with x402, coinbase/agentkit and Google AP2 |
 | [`config/`](config) | Ready MCP client configs, and [where each one goes](config/README.md) |
 | [`server.json`](server.json) | Our entry in the official MCP Registry |
@@ -67,6 +68,23 @@ python demo.py        # or: python demo.py --wait
 
 Add `--no-mandate` to skip the grant request (they're rate-limited). The grant belongs to the MCP session, so use `--wait` if you want to grant it and see the gate's decision in the same run.
 
+## Guard a local MCP server (`prokura-guard`)
+
+No account. Wrap any stdio MCP server; `tools/call` is checked against a local mandate before the downstream tool runs. ALLOW forwards the call. DENY returns an MCP tool error and does not invoke the tool. Both decisions append a signed, hash-chained record to `nachweis.json`.
+
+```bash
+cd guard && npm install && npm run build
+node dist/cli.js --cap 50 --currency EUR --payees stripe.com,mollie.com --tools create_refund,pay_invoice -- node your-mcp-server.js
+```
+
+A config file works too: `node dist/cli.js --config guard.json`. On first run the CLI writes `prokura-guard.keys.json` and prints the server `did:key`. Verify the log offline:
+
+```bash
+prokura-verify nachweis.json --server-key did:key:z6Mk...
+```
+
+Details: [`guard/README.md`](guard/README.md). Framework wrappers (independent examples, not partnerships): [`examples/openai-agents-sdk/`](examples/openai-agents-sdk/), [`examples/stripe-agent-toolkit/`](examples/stripe-agent-toolkit/), [`examples/vercel-ai-sdk/`](examples/vercel-ai-sdk/).
+
 ## Verify a Nachweis offline
 
 Download a Nachweis after a run on [prokura.network](https://prokura.network) ("download nachweis (json)"), then:
@@ -101,16 +119,19 @@ The same command verifies a signed daily root or hourly checkpoint: `curl -s htt
 
 **Inclusion proofs.** A record's inclusion proof (`merkle-proof/v1` against the daily root, or `merkle-checkpoint-proof/v1` against the latest hourly checkpoint) verifies the same way: `prokura-verify proof.json --server-key did:key:… --record-hash <the record's hash>`.
 
+The same command verifies a payment authorisation evidence file (`authorisation-evidence/v1`): `prokura-verify evidence.json --server-key did:key:…`. That file is one decision: the signed record, the approval when one was recorded, the mandate credential, the chain block, and a daily-root inclusion proof when a daily root has been published. `view` is a readable page derived from those fields. `verification` is a hint from the server that built the file; the verifier ignores it and recomputes the checks. A passing file shows that the record hash, the signatures and the chain block are intact, and that the record is in the daily root when one is included. A missing daily root is `dailyRoot=NOT_COMPARED` and does not fail the file. It does not show that money moved, that a person in the world approved the payment, or that the gate's rules were applied. The agent's reason, when the intent has one, is `reference.description` inside the signed intent. The mandate may set `requireReason`; absent means a reason is not required. The API rejects a missing reason before the gate when the mandate requires one, and the offline verifier does not apply that rule. The credential's own proof is not checked. Details are in [`docs/nachweis-format.md`](docs/nachweis-format.md) §2.1 and §9.
+
 Every rule the verifiers apply is in [`docs/nachweis-format.md`](docs/nachweis-format.md).
 
 ## Tests
 
 ```bash
-cd verifier/typescript && npm test      # 72 tests
-cd verifier/python && pytest            # 72 tests
+cd verifier/typescript && npm test      # 117 tests
+cd verifier/python && pytest            # 117 tests
+cd guard && npm test                    # prokura-guard unit and MCP proxy tests
 ```
 
-Both suites run against three real demo exports (allow, step-up, deny), one real signed daily root, and synthetic fixtures made with throwaway keys by `verifier/typescript/scripts/make-vectors.ts`: a chain from genesis (v1 and v2 records; that file has no export proof, so the export verdict is `ABSENT` while the records verify), Merkle roots and audit paths for trees of 0 to 9 leaves, signed inclusion proofs against a daily root and an hourly checkpoint, a key rotation, a recorded parent-revocation cascade (an unexpired child allowed, then denied with `MANDATE_REVOKED` after its parent is revoked), a revocation that arrives after `allow` and before execution (`revocationRead=LAG`, `fixtures/synthetic-revocation-gap.json`), the same ordering when `receivedAt` and `readAt` are the same instant and `revocationSeq` is higher (`fixtures/synthetic-revocation-equal-seq.json`), a same-mandate revocation that omits `receivedAt` and `revocationSeq` (`revocationRead=NOT_COMPARED`, `fixtures/synthetic-revocation-not-compared.json`), and shared RFC 8785 vectors. `fixtures/ed25519-strict-vectors.json` is a fixed corpus (not generated by that script) for the signature acceptance rules in [`docs/nachweis-format.md`](docs/nachweis-format.md) §3.5: a valid signature, a non-canonical S, the identity-key zero-signature case, and the eight small-order points on edwards25519. Tampering cases cover amount, decision, re-hashing without signing, a removed record, a wrong or unpinned key, an edited export or root, edited proofs, a moved rotation window, and a non-canonical S on a real record. `fixtures/profiles/proof-absent.json` deletes the top-level proof of the allow export; both engines must report `exportProof: "ABSENT"`, the warning, and `ok: false`, while the record checks still pass.
+Both suites run against three real demo exports (allow, step-up, deny), one real signed daily root, authorisation-evidence files (an intent with a reason and a daily root, an older intent with no reason and no daily root, an approval, and a broken mandate genesis link), and synthetic fixtures made with throwaway keys by `verifier/typescript/scripts/make-vectors.ts`: a chain from genesis (v1 and v2 records; that file has no export proof, so the export verdict is `ABSENT` while the records verify), Merkle roots and audit paths for trees of 0 to 9 leaves, signed inclusion proofs against a daily root and an hourly checkpoint, a key rotation, a key rotation whose records sit on `validFrom` and on the rotation instant (`fixtures/synthetic-rotation-boundary.json`), a recorded parent-revocation cascade (an unexpired child allowed, then denied with `MANDATE_REVOKED` after its parent is revoked), a revocation that arrives after `allow` and before execution (`revocationRead=LAG`, `fixtures/synthetic-revocation-gap.json`), the same ordering when `receivedAt` and `readAt` are the same instant and `revocationSeq` is higher (`fixtures/synthetic-revocation-equal-seq.json`), a same-mandate revocation that omits `receivedAt` and `revocationSeq` (`revocationRead=NOT_COMPARED`, `fixtures/synthetic-revocation-not-compared.json`), and shared RFC 8785 vectors. `fixtures/ed25519-strict-vectors.json` is a fixed corpus (not generated by that script) for the signature acceptance rules in [`docs/nachweis-format.md`](docs/nachweis-format.md) §3.5: a valid signature, a non-canonical S, the identity-key zero-signature case, and the eight small-order points on edwards25519. `fixtures/server-key-window-vectors.json` is a fixed corpus for the §4 lookup `validFrom ≤ createdAt < validUntil`, including the instant `createdAt` equals `validFrom` or `validUntil`. Tampering cases cover amount, decision, re-hashing without signing, a removed record, a wrong or unpinned key, an edited export or root, edited proofs, a moved rotation window, and a non-canonical S on a real record. `fixtures/profiles/proof-absent.json` deletes the top-level proof of the allow export; both engines must report `exportProof: "ABSENT"`, the warning, and `ok: false`, while the record checks still pass.
 
 ## License, contributing, security
 

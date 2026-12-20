@@ -1,6 +1,6 @@
 # Nachweis format (v1)
 
-This is the specification of the evidence Prokura writes: evidence records, the `nachweis/v1` export, our server keys, the Merkle trees over each day of evidence, and the signed roots and checkpoints we publish. The verifiers in [`verifier/`](../verifier) implement every rule on this page, and the section numbers (§n) in their source refer to it.
+This is the specification of the evidence Prokura writes: evidence records, the `nachweis/v1` export, our server keys, the Merkle trees over each day of evidence, the signed roots and checkpoints we publish, and the `authorisation-evidence/v1` document for one payment decision (§9). The verifiers in [`verifier/`](../verifier) implement every rule on this page, and the section numbers (§n) in their source refer to it.
 
 Our gate writes one evidence record for every decision and every event that follows from it. Records are hash-chained, each one is signed with our server key, and a Nachweis export bundles the records of one decision (or one mandate) with the credential they were made under. Anyone can check all of it offline.
 
@@ -63,13 +63,27 @@ The payment intent as the agent signed it:
 | `currency` | ISO 4217 code or a stablecoin ticker such as `USDC`, `^[A-Z]{3,5}$` |
 | `payee` | §2.3 |
 | `purpose` | a purpose code the mandate lists |
-| `reference` | object, `{}` when empty: optional `po`, `invoiceHash` (`sha256:<64 hex>`), `description` (≤ 255), `item` (≤ 64), `resource` (the paid URL for x402) |
+| `reference` | object, `{}` when empty: optional `po`, `invoiceHash` (`sha256:<64 hex>`), `description` (the agent's reason, below), `item` (≤ 64), `resource` (the paid URL for x402) |
 | `rail` | the rail that would execute the payment, e.g. `mollie`, `x402` |
 | `protocol` | the protocol the intent came in on: `mcp`, `ap2`, `tap` or `acp` |
 | `mcc` | optional four-digit merchant category code |
 | `nonce` | `^[A-Za-z0-9_-]{16,64}$`, unique per agent |
 | `createdAt` | must be within five minutes of the gate's clock. The agent's time on the intent, not the record's `createdAt` (§2.4) |
 | `agentSignature` | §3.6 |
+
+#### The agent's reason
+
+`reference.description` is the reason the agent gives for the payment, in words a person can read. An example is `Renewing Figma for the design team, invoice INV-0412`. When the field is present it is a string of 1 to 280 characters. When it is absent, the intent has no reason. An intent written before a mandate required a reason, and an intent whose mandate does not require one, stays valid without it.
+
+The reason is inside the intent. `agentSignature` (§3.6) is Ed25519 over the RFC 8785 canonical JSON of the intent with `agentSignature` removed. `intentHash` (§3.4) is `sha256:` over the RFC 8785 canonical JSON of the signed intent, including `agentSignature`. Both cover the reason. A reason changed after signing fails the agent signature, the intent hash and the record hash.
+
+#### `requireReason`
+
+An Agent Authority Credential may set `credentialSubject.requireReason`. It is a boolean. Absent means false: a reason is not required, and every credential that omits the property still verifies as before.
+
+When `requireReason` is true, our API refuses a check or a payment whose `reference.description` is missing or blank. The response is HTTP 400, body `{"error":"reason_required"}`. That happens after the mandate is loaded and before the gate. No evidence record is written. It is not a gate decision, and it is not a reason code. The closed list in [reason-codes.md](reason-codes.md) is unchanged. A description longer than 280 characters is refused by the API as an invalid request, also before a record exists.
+
+The verifiers in this repository do not apply `requireReason`, and they do not measure the length of a description. They check the record that was written. An intent with no description still verifies.
 
 ### 2.2 Gate state
 
@@ -156,7 +170,7 @@ hash = hex(SHA-256(JCS([prevHash, intent, decision, reasons, railRef, createdAt,
 intentHash = "sha256:" + hex(SHA-256(JCS(intent)))
 ```
 
-over the whole intent object as stored in the record, **including** `agentSignature`, and with `reference` as stored (`{}` when the agent sent none). Approval and rejection records carry the `intentHash` of the decision they settle.
+over the whole intent object as stored in the record, **including** `agentSignature`, and with `reference` as stored (`{}` when the agent sent none). That includes `reference.description`, the agent's reason (§2.1), when the agent sent one. Approval and rejection records carry the `intentHash` of the decision they settle.
 
 ### 3.5 Server signature on a record
 
@@ -326,6 +340,7 @@ To check it:
 | `revocation`, `revocationRead` | §3.8, only when the §2.4 fields are present |
 | roots and checkpoints | §6 |
 | inclusion proofs | §5 |
+| `authorisation-evidence/v1` | §9: the record, its chain block, the approval when present, and the daily root when present |
 
 A missing or null top-level export proof is `exportProof: "ABSENT"` and the export is not ok (§3.7). Record checks still run.
 
@@ -337,7 +352,7 @@ A global link reported as `GAP` is not a failure. When every hash, signature and
 
 They do not:
 
-- **Verify the credential's own proof** (`DataIntegrityProof`, `eddsa-rdfc-2022`). That needs RDF Dataset Canonicalization; use a Verifiable Credentials library. Demo mandates are granted with `grantedBy.method: "demo-unsigned"`.
+- **Verify the credential's own proof** (`DataIntegrityProof`, `eddsa-rdfc-2022`), on a Nachweis or on an `authorisation-evidence/v1` document (§9). That needs RDF Dataset Canonicalization and the issuer's key. The evidence document names a `did:web` verification method and does not carry the issuer's public key. Demo mandates are granted with `grantedBy.method: "demo-unsigned"`. The evidence report says `credentialProof: NOT_CHECKED`. That is the receipt resolver's word for a layer we do not run (§8.4). It is not `NOT_COMPARED`, and it does not fail the document.
 - **Check revocation** against the credential's Bitstring Status List. That needs the network. §3.8 checks the shape of optional receipt and submission fields, and one ordering among values recorded in the file. It does not fetch a status list, re-run the gate, or decide whether a cancellation reached the rail in time.
 - **Re-run the gate** on the recorded `gateState`, or verify the passkey assertions in approval and rejection records.
 
@@ -359,11 +374,11 @@ A checkout or receipt that follows the VAR/1 proposal ([ACP issue #329](https://
 
 ### 8.2 Every record reached from the id is recomputed
 
-`refId` on the execution must name exactly one record in the export: the decision. From there every further `refId` is followed while it resolves inside the export. **Each record reached is recomputed with §3.2**, not only the one the id names; any difference is `REF_HASH_MISMATCH`. A `refId` that points outside the export ends the walk and is reported as `EXTERNAL`, not as a failure (an export is a slice, as in §3.3).
+`refId` on the execution must name exactly one record in the export: the decision. That record is a decision when its `kind` is `check` or `pay`. The other kinds are events: `approval` and `rejection` refer to a step-up decision, and `execution`, `rail_status`, `revocation`, `delegation` and `expiry` are events too (§2). A `refId` that names a record of any other kind, or a record with no `kind`, is `UNEXPECTED_REF_KIND`. The records reached after it are not checked for their kind. From there every further `refId` is followed while it resolves inside the export. **Each record reached is recomputed with §3.2**, not only the one the id names; any difference is `REF_HASH_MISMATCH`. A `refId` that points outside the export ends the walk and is reported as `EXTERNAL`, not as a failure (an export is a slice, as in §3.3).
 
 ### 8.3 The intent hash is derived, not compared
 
-`intentHash` is computed from `decision.intent` with §3.4. It must equal the `intentHash` stored on the execution and on the decision, and, when the execution carries its own `intent`, the hash derived from that too. Comparing the two stored `intentHash` strings with each other is not enough: both can be left untouched while the intent is edited.
+`intentHash` is computed from `decision.intent` with §3.4. It must equal the `intentHash` stored on the execution and on the decision, and, when the execution carries its own `intent` object, the hash derived from that too. An execution whose `intent` is `null` carries no own intent copy, because `null` is the absence form (§2), so only the two stored `intentHash` values are checked against the derived hash. Comparing the two stored `intentHash` strings with each other is not enough: both can be left untouched while the intent is edited.
 
 ### 8.4 Drift (optional layer)
 
@@ -382,6 +397,7 @@ Only when §8.3 matched, the execution is compared with the approved intent, fie
 | `REF_MISSING` | the execution's `refId` is absent or not in the export |
 | `AMBIGUOUS_REF` | a `refId` names more than one record |
 | `REF_CYCLE` | following `refId` returns to a record already reached |
+| `UNEXPECTED_REF_KIND` | the record the execution's `refId` names is not a decision (`check` or `pay`, §8.2) |
 | `REF_HASH_MISMATCH` | a record reached from the id does not recompute to its `hash` |
 | `INTENT_MISSING` | the decision has no `intent` object |
 | `INTENT_HASH_MISMATCH` | an `intentHash` differs from the one derived from the intent |
@@ -389,6 +405,95 @@ Only when §8.3 matched, the execution is compared with the approved intent, fie
 
 `ok` is true when there is no code. Codes come in the order of the steps above.
 
+These are outcomes of resolving a `receipt_id`. They are not gate reason codes: the closed list in [reason-codes.md](reason-codes.md) is unchanged, and no record carries a resolution code in `reasons`.
+
 ### 8.6 What this does not check
 
 Recomputation shows that a record is the one its `hash` names. It does not show who wrote it: a record rewritten **together with** its own `hash` recomputes. The server signature (§3.5) is what binds a record to us, so run `verify_nachweis` / `verifyNachweis` with a pinned key on the same export as well. As §7 says for the verifiers, resolution does not verify the mandate credential's proof, check revocation, or re-run the gate.
+
+## 9. Payment authorisation evidence (`authorisation-evidence/v1`)
+
+One payment decision can be handed over as a single JSON document. The public page for that decision is a rendering of it. `prokura-verify` reads the same file:
+
+```bash
+prokura-verify evidence.json --server-key did:key:z6Mk…
+```
+
+The signed material is `record`, `approval`, `credential`, `chain` and `dailyRoot`. `view` is a readable rendering derived from those fields. It is not itself signed. `verification` is a hint computed by the server that built the file. We ignore the hint and check the signed material ourselves.
+
+A document that passes proves the integrity of that signed material, the signatures listed below, that the chain block matches the record, and, when a daily root is included, that the record is in that root. It does not prove that money moved, that a person in the world approved the payment, that the gate's rules were the right ones, or that `requireReason` was enforced. Enforcement of a missing reason happens before a record exists (§2.1). Expiry of the mandate is not a failure of this document: the record says what was recorded when the decision was made.
+
+`fixtures/authorisation-evidence-with-reason.json` is fixture data for a decision whose intent carries a reason, with a published daily root. No real money, no customer. The other `fixtures/authorisation-evidence-*.json` files are synthetic, signed with throwaway keys.
+
+### 9.1 Shape
+
+| Field | Meaning |
+|---|---|
+| `format` | `authorisation-evidence/v1` |
+| `record` | The decision record, the same object the evidence chain stores and signs. Hash version 1 records (no `v`) and records whose intent has no `reference.description` are valid |
+| `approval` | The approval or rejection that refers to `record`, or `null` when none was recorded. A signed evidence record, not a summary. Absent is the same as `null` |
+| `credential` | The Agent Authority Credential that was in force, including its proof |
+| `chain.prevHash` | `record.prevHash` |
+| `chain.hash` | `record.hash` |
+| `chain.mandateSeq` | `record.mandateSeq`, or `null` on a hash version 1 record |
+| `chain.mandatePrevHash` | `record.mandatePrevHash`, or `null` on a hash version 1 record |
+| `dailyRoot` | An inclusion proof (`merkle-proof/v1`) in a published signed daily root, or `null` when that root is not in the file. A checkpoint is never put here. Absent is the same as `null` |
+| `serverKey` | `did:key` of the server key that signed `record`. The approval, when present, is checked under the same key. This document has no `serverKeys` ring |
+| `view.en`, `view.de` | The human-readable page. Labels differ by language. Timestamps in the page are `Europe/Berlin` |
+| `verification` | `{ valid, errors, statement }`. A hint. Not an input to the verdict |
+
+`verification.statement`, `view.en.verify` and `view.de.verify` are the sentence `How to verify yourself: prokura-verify <file> --server-key <did:key>`, with the document's `serverKey`.
+
+The view's fixed titles are `Payment authorisation evidence` and `Nachweis der Zahlungsfreigabe`. The fixed footers are `This page is a readable view; the signed record is the evidence.` and `Diese Seite ist eine Leseansicht; der signierte Datensatz ist der Beleg.`
+
+### 9.2 What we check
+
+1. **Record hash** (§3.2) equals `record.hash`.
+2. **Server signature** (§3.5) on that hash, under `serverKey`, pinned with `--server-key` when you pass one.
+3. When `record.intent` is an object, **`intentHash`** (§3.4) and **`agentSignature`** (§3.6). When the credential has `credentialSubject.id`, the agent must be that subject, the same `agentIsCredentialSubject` check as on a Nachweis.
+4. **Chain.** `chain.prevHash` and `chain.hash` equal the record. On a hash version 1 record, `chain.mandateSeq` and `chain.mandatePrevHash` are `null`. On a hash version 2 record they equal the record, and a record with `mandateSeq` 1 has `mandatePrevHash` of 64 zeros (§3.1). The previous record is not in this file, so we do not recompute it. A chain block that disagrees with the record fails. A hash that is not 64 lowercase hex characters fails.
+5. When `approval` is an object, the same record checks, and `approval.refId` is `record.id`. `null` means no approval was recorded.
+6. When `dailyRoot` is an object, it is `merkle-proof/v1` (not a checkpoint), its `recordId` is `record.id`, its `recordHash` is `record.hash`, the root's signature verifies (§6), and the audit path includes the record (§5). `null` means no daily root was included.
+
+`dailyRoot: null` is reported as `NOT_COMPARED`. It is not `OK` and not `FAIL`. No inclusion was checked. It does not fail the document, and it does not mean the record failed. This is the same word §3.8 uses when a comparison cannot be made. It is not the receipt resolver's `NOT_CHECKED`.
+
+### 9.3 The view
+
+We recompute the view fields that are copies of the signed material, in this order, English then German, and stop at the first difference:
+
+- `title` and `footer`, the fixed sentences above
+- `mandate.issuer`, from `credential.issuer`
+- `intent`, `null` when the record has no intent. Otherwise `agent` (`agentName (agentId)` when `agentName` is a non-empty string, otherwise `agentId`), `payee` (`domain` or `IBAN`, the value, and the name in parentheses when the intent has one), `amount` (`<amount> <currency>`), `purpose`, `reason` (`reference.description` when it is a non-blank string, otherwise empty; the stored text, not a trimmed copy), `reasonLabel` (`From your agent:` or `Begründung des Agenten:` when the reason is non-blank, otherwise empty), `po` (`reference.po` when it is a string, otherwise empty)
+- `recordHash`
+- `chainPosition`: for a record that has `mandateSeq` and `mandatePrevHash`, `Record <seq> of this mandate. Previous record <mandatePrevHash>. Chain previous <prevHash>.` and the German `Datensatz <seq> dieser Vollmacht. Vorheriger Datensatz <mandatePrevHash>. Ketten-Vorgänger <prevHash>.` Otherwise `Previous hash <prevHash>. This record has no per-mandate sequence.` and `Vorgänger <prevHash>. Dieser Datensatz hat keine laufende Nummer innerhalb der Vollmacht.`
+- `dailyRoot`: `Signed daily root <root> for <date>, leaf <index> of <treeSize>.` and `Signiertes Tages-Root <root> für <date>, Blatt <index> von <treeSize>.` when a daily-root object with a `root` object is present, otherwise `No signed daily root covers this record.` and `Kein signiertes Tages-Root deckt diesen Datensatz ab.`
+- `verify`, the sentence in §9.1, using the `serverKey` string as stored
+
+A missing `view` is `ABSENT`. A difference is `DISAGREES (<path>)`, for example `DISAGREES (en.intent.reason)`. The warning is `view <path> does not match the signed record; the signed record is the evidence.` `ABSENT` and `DISAGREES` do not fail the document. `ok` stays true when every signed check passed. The text verdict stays `VERIFIED`. The signed record is the evidence; the page is not.
+
+We do not re-derive the rest of the page: `status`, the cap and payee and purpose sentences, the four-eyes line, the validity line, the invoice line, the decision's plain-words outcome, the reason-code glosses, the approver line, or the Berlin timestamps. A change to those sentences is not `DISAGREES`. The core service that builds the page owns that wording, and this check does not pretend to.
+
+### 9.4 The report
+
+Both verifiers return the same object. `ok` is true only when no checked field is `FAIL`. `verdict` is `verified` or `not_verified`. Exit code `0` or `1`, as for a Nachweis.
+
+| Field | Values |
+|---|---|
+| `record` | `hash`, `signature`, and, when the intent carries them, `intentHash`, `agentSignature`, `agentIsCredentialSubject`. `OK` or `FAIL` |
+| `chain` | `OK` or `FAIL (<why>)` |
+| `approval` | `null`, or the same record fields plus `refId`, or `FAIL (approval is not a record)` |
+| `dailyRoot` | `OK`, `NOT_COMPARED`, or `FAIL (<why>)` |
+| `view` | `OK`, `ABSENT`, or `DISAGREES (<path>)` |
+| `mandate` | `OK` when `credential.id` without a leading `urn:ulid:` equals `record.mandateId`. Otherwise `FAIL` |
+| `credentialProof` | `NOT_CHECKED`. Always. See §7 |
+
+A pinned key that is not `serverKey` fails the record signature and sets `serverKey` to `FAIL (<did> is not a pinned key)`, as on a Nachweis. With no `--server-key`, the key is self-asserted and we warn once.
+
+### 9.5 What this does not prove
+
+- That the payment was made, that the payee received it, or that an approver is a person we have identified.
+- That the gate would decide the same way again. We do not re-run it, and we do not add reason codes.
+- That `requireReason` held. The API enforces that before a record exists (§2.1). A file that pairs `requireReason: true` with an intent that has no description can still verify here, because the signature does not cover a rule that never wrote a record.
+- The credential's Data Integrity proof (§7). `credentialProof` is `NOT_CHECKED`.
+- The predecessor on the global chain, or any record of this mandate that is not in the file.
+- The view sentences listed at the end of §9.3.

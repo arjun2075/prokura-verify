@@ -283,58 +283,59 @@ def test_key_rotation():
     assert not verify_nachweis(t, ring)["ok"]
 
 
+def test_key_rotation_fixture_lookup_at_window_boundaries():
+    d = fx("synthetic-rotation.json")
+    retired, active = d["serverKeys"]
+    fallback = "did:key:fallback"
+    assert d["records"][0]["createdAt"] == "2026-02-01T09:00:00.000Z"
+    assert d["records"][1]["createdAt"] == "2026-02-01T11:00:00.000Z"
+    assert retired["validUntil"] == active["validFrom"] == "2026-02-01T10:00:00.000Z"
+    assert server_key_at(d["serverKeys"], retired["validFrom"], fallback) == retired["id"]
+    assert server_key_at(d["serverKeys"], "2026-02-01T09:59:59.999Z", fallback) == retired["id"]
+    assert server_key_at(d["serverKeys"], retired["validUntil"], fallback) == active["id"]
+    assert server_key_at(d["serverKeys"], active["validFrom"], fallback) == active["id"]
+    assert server_key_at(d["serverKeys"], "2026-02-01T10:00:00.001Z", fallback) == active["id"]
+
+
+def test_rotation_boundary_nachweis_records_at_valid_from_and_valid_until():
+    d = fx("synthetic-rotation-boundary.json")
+    ring = [k["id"] for k in d["serverKeys"]]
+    retired, active = d["serverKeys"]
+    assert len(d["records"]) == 4
+    assert d["records"][0]["createdAt"] == retired["validFrom"]
+    assert d["records"][2]["createdAt"] == retired["validUntil"] == active["validFrom"]
+    assert server_key_at(d["serverKeys"], d["records"][0]["createdAt"], d["server"]) == retired["id"]
+    assert server_key_at(d["serverKeys"], d["records"][1]["createdAt"], d["server"]) == retired["id"]
+    assert server_key_at(d["serverKeys"], d["records"][2]["createdAt"], d["server"]) == active["id"]
+    assert server_key_at(d["serverKeys"], d["records"][3]["createdAt"], d["server"]) == active["id"]
+    r = verify_nachweis(d, ring)
+    assert r["ok"] and r["serverKeys"] == "OK" and r["exportProof"] == "OK", json.dumps(r, indent=2)
+    for rec in r["records"]:
+        assert rec["hash"] == "OK" and rec["signature"] == "OK"
+    # Pinning only the current key rejects the records signed by the retired key,
+    # including the one written at that key's validFrom. The record at validUntil
+    # belongs to the active key.
+    cur = verify_nachweis(d, d["server"])
+    assert not cur["ok"]
+    assert cur["records"][0]["signature"].startswith("FAIL")
+    assert cur["records"][1]["signature"].startswith("FAIL")
+    assert cur["records"][2]["signature"] == "OK" and cur["records"][3]["signature"] == "OK"
+
+
 # §4: a window contains createdAt when validFrom <= createdAt < validUntil.
-# The instant at validUntil is outside that window: the next window when one
-# starts there, otherwise the fallback server key. validUntil null is the
-# active key and has no end (docs/nachweis-format.md §4).
-_WINDOW_OLD = "did:key:old"
-_WINDOW_NEW = "did:key:new"
-_WINDOW_FALLBACK = "did:key:server"
-_CLOSED_WINDOWS = [
-    {"id": _WINDOW_OLD, "validFrom": "2026-02-01T10:00:00.000Z", "validUntil": "2026-02-01T11:00:00.000Z"},
-    {"id": _WINDOW_NEW, "validFrom": "2026-02-01T11:00:00.000Z", "validUntil": "2026-02-01T12:00:00.000Z"},
-]
-_OPEN_WINDOWS = [
-    {"id": _WINDOW_OLD, "validFrom": "2026-02-01T10:00:00.000Z", "validUntil": "2026-02-01T11:00:00.000Z"},
-    {"id": _WINDOW_NEW, "validFrom": "2026-02-01T11:00:00.000Z", "validUntil": None},
-]
+# Cases live in fixtures/server-key-window-vectors.json so both verifiers share
+# one corpus (docs/nachweis-format.md §4).
+_WINDOW_VECTORS = fx("server-key-window-vectors.json")
 
 
 @pytest.mark.parametrize(
-    "keys,created_at,expected",
-    [
-        (_CLOSED_WINDOWS, "2026-02-01T09:59:59.999Z", _WINDOW_FALLBACK),
-        (_CLOSED_WINDOWS, "2026-02-01T10:00:00.000Z", _WINDOW_OLD),
-        (_CLOSED_WINDOWS, "2026-02-01T10:00:00.001Z", _WINDOW_OLD),
-        (_CLOSED_WINDOWS, "2026-02-01T10:59:59.999Z", _WINDOW_OLD),
-        (_CLOSED_WINDOWS, "2026-02-01T11:00:00.000Z", _WINDOW_NEW),
-        (_CLOSED_WINDOWS, "2026-02-01T11:00:00.001Z", _WINDOW_NEW),
-        (_CLOSED_WINDOWS, "2026-02-01T11:59:59.999Z", _WINDOW_NEW),
-        (_CLOSED_WINDOWS, "2026-02-01T12:00:00.000Z", _WINDOW_FALLBACK),
-        (_CLOSED_WINDOWS, "2026-02-01T12:00:00.001Z", _WINDOW_FALLBACK),
-        (_OPEN_WINDOWS, "2026-02-01T10:59:59.999Z", _WINDOW_OLD),
-        (_OPEN_WINDOWS, "2026-02-01T11:00:00.000Z", _WINDOW_NEW),
-        (_OPEN_WINDOWS, "2026-02-01T11:00:00.001Z", _WINDOW_NEW),
-        (_OPEN_WINDOWS, "2026-03-01T00:00:00.000Z", _WINDOW_NEW),
-    ],
-    ids=[
-        "1ms-before-start",
-        "at-start",
-        "1ms-after-start",
-        "1ms-before-end",
-        "at-end-belongs-to-next-window",
-        "1ms-after-shared-boundary",
-        "1ms-before-final-end",
-        "at-final-end",
-        "1ms-after-final-end",
-        "open-1ms-before-start",
-        "open-at-start",
-        "open-1ms-after-start",
-        "open-window-has-no-end",
-    ],
+    "vector",
+    _WINDOW_VECTORS["vectors"],
+    ids=[v["id"] for v in _WINDOW_VECTORS["vectors"]],
 )
-def test_server_key_at_window_boundaries(keys, created_at, expected):
-    assert server_key_at(keys, created_at, _WINDOW_FALLBACK) == expected
+def test_server_key_at_window_boundaries(vector):
+    keys = _WINDOW_VECTORS["rings"][vector["ring"]]
+    assert server_key_at(keys, vector["createdAt"], _WINDOW_VECTORS["fallback"]) == vector["expected"]
 
 
 def test_cli_proof_and_key_ring(tmp_path):
@@ -629,7 +630,7 @@ _NOT_COMPARED = "NOT_COMPARED (revocation M1-REVOKE omits receivedAt and revocat
 
 
 def test_pre_receipt_exports_have_no_revocation_read_check():
-    names = REAL + ["synthetic-chain.json", "synthetic-parent-revocation.json", "synthetic-rotation.json"]
+    names = REAL + ["synthetic-chain.json", "synthetic-parent-revocation.json", "synthetic-rotation.json", "synthetic-rotation-boundary.json"]
     for name in names:
         d = fx(name)
         r = verify_nachweis(d, d.get("server") or SERVER)

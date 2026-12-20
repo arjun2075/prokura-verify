@@ -1,0 +1,170 @@
+{
+  "note": "§4 key-window lookup: a window contains createdAt when validFrom <= createdAt < validUntil. The instant at validUntil is outside that window: the next window when one starts there, otherwise the fallback server key. validUntil null is the active key and has no end. Both verifiers must agree on every vector. docs/nachweis-format.md §4.",
+  "fallback": "did:key:server",
+  "rings": {
+    "closed": [
+      {
+        "id": "did:key:old",
+        "validFrom": "2026-02-01T10:00:00.000Z",
+        "validUntil": "2026-02-01T11:00:00.000Z"
+      },
+      {
+        "id": "did:key:new",
+        "validFrom": "2026-02-01T11:00:00.000Z",
+        "validUntil": "2026-02-01T12:00:00.000Z"
+      }
+    ],
+    "open": [
+      {
+        "id": "did:key:old",
+        "validFrom": "2026-02-01T10:00:00.000Z",
+        "validUntil": "2026-02-01T11:00:00.000Z"
+      },
+      {
+        "id": "did:key:new",
+        "validFrom": "2026-02-01T11:00:00.000Z",
+        "validUntil": null
+      }
+    ],
+    "rotation": [
+      {
+        "id": "did:key:retired",
+        "validFrom": "2026-01-01T00:00:00.000Z",
+        "validUntil": "2026-02-01T10:00:00.000Z"
+      },
+      {
+        "id": "did:key:active",
+        "validFrom": "2026-02-01T10:00:00.000Z",
+        "validUntil": null
+      }
+    ]
+  },
+  "vectors": [
+    {
+      "id": "1ms-before-start",
+      "ring": "closed",
+      "createdAt": "2026-02-01T09:59:59.999Z",
+      "expected": "did:key:server"
+    },
+    {
+      "id": "at-start",
+      "ring": "closed",
+      "createdAt": "2026-02-01T10:00:00.000Z",
+      "expected": "did:key:old"
+    },
+    {
+      "id": "1ms-after-start",
+      "ring": "closed",
+      "createdAt": "2026-02-01T10:00:00.001Z",
+      "expected": "did:key:old"
+    },
+    {
+      "id": "1ms-before-end",
+      "ring": "closed",
+      "createdAt": "2026-02-01T10:59:59.999Z",
+      "expected": "did:key:old"
+    },
+    {
+      "id": "at-end-belongs-to-next-window",
+      "ring": "closed",
+      "createdAt": "2026-02-01T11:00:00.000Z",
+      "expected": "did:key:new"
+    },
+    {
+      "id": "1ms-after-shared-boundary",
+      "ring": "closed",
+      "createdAt": "2026-02-01T11:00:00.001Z",
+      "expected": "did:key:new"
+    },
+    {
+      "id": "1ms-before-final-end",
+      "ring": "closed",
+      "createdAt": "2026-02-01T11:59:59.999Z",
+      "expected": "did:key:new"
+    },
+    {
+      "id": "at-final-end",
+      "ring": "closed",
+      "createdAt": "2026-02-01T12:00:00.000Z",
+      "expected": "did:key:server"
+    },
+    {
+      "id": "1ms-after-final-end",
+      "ring": "closed",
+      "createdAt": "2026-02-01T12:00:00.001Z",
+      "expected": "did:key:server"
+    },
+    {
+      "id": "open-1ms-before-start",
+      "ring": "open",
+      "createdAt": "2026-02-01T10:59:59.999Z",
+      "expected": "did:key:old"
+    },
+    {
+      "id": "open-at-start",
+      "ring": "open",
+      "createdAt": "2026-02-01T11:00:00.000Z",
+      "expected": "did:key:new"
+    },
+    {
+      "id": "open-1ms-after-start",
+      "ring": "open",
+      "createdAt": "2026-02-01T11:00:00.001Z",
+      "expected": "did:key:new"
+    },
+    {
+      "id": "open-window-has-no-end",
+      "ring": "open",
+      "createdAt": "2026-03-01T00:00:00.000Z",
+      "expected": "did:key:new"
+    },
+    {
+      "id": "rotation-1ms-before-retired-start",
+      "ring": "rotation",
+      "createdAt": "2025-12-31T23:59:59.999Z",
+      "expected": "did:key:server"
+    },
+    {
+      "id": "rotation-at-retired-validFrom",
+      "ring": "rotation",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "expected": "did:key:retired"
+    },
+    {
+      "id": "rotation-1ms-after-retired-validFrom",
+      "ring": "rotation",
+      "createdAt": "2026-01-01T00:00:00.001Z",
+      "expected": "did:key:retired"
+    },
+    {
+      "id": "rotation-record-before-boundary",
+      "ring": "rotation",
+      "createdAt": "2026-02-01T09:00:00.000Z",
+      "expected": "did:key:retired"
+    },
+    {
+      "id": "rotation-1ms-before-boundary",
+      "ring": "rotation",
+      "createdAt": "2026-02-01T09:59:59.999Z",
+      "expected": "did:key:retired"
+    },
+    {
+      "id": "rotation-at-validUntil-equals-next-validFrom",
+      "ring": "rotation",
+      "createdAt": "2026-02-01T10:00:00.000Z",
+      "expected": "did:key:active"
+    },
+    {
+      "id": "rotation-1ms-after-boundary",
+      "ring": "rotation",
+      "createdAt": "2026-02-01T10:00:00.001Z",
+      "expected": "did:key:active"
+    },
+    {
+      "id": "rotation-record-after-boundary",
+      "ring": "rotation",
+      "createdAt": "2026-02-01T11:00:00.000Z",
+      "expected": "did:key:active"
+    }
+  ]
+}

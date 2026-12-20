@@ -4,6 +4,7 @@
 //   fixtures/merkle-vectors.json                roots and audit paths for trees of 0..9 leaves
 //   fixtures/synthetic-proofs.json              a signed merkle-proof/v1 and merkle-checkpoint-proof/v1
 //   fixtures/synthetic-rotation.json            a Nachweis whose records span a server key rotation
+//   fixtures/synthetic-rotation-boundary.json   records at validFrom and at the rotation instant
 //   fixtures/synthetic-parent-revocation.json   unexpired child allowed, then denied after parent revocation
 //   fixtures/synthetic-revocation-gap.json      revocation received between allow and execution
 //   fixtures/synthetic-revocation-equal-seq.json  receivedAt equals readAt; revocationSeq decides LAG
@@ -58,6 +59,10 @@ if (onlyArg === "revocation-not-compared") {
 }
 if (onlyArg === "revocation-reflected") {
   writeRevocationReflected();
+  process.exit(0);
+}
+if (onlyArg === "rotation-boundary") {
+  writeRotationBoundary();
   process.exit(0);
 }
 
@@ -628,6 +633,7 @@ writeParentRevocation();
 writeRevocationGap();
 writeRevocationEqualSeq();
 writeRevocationNotCompared();
+writeRotationBoundary();
 
 // Same chain as the revocation-gap vector, with the receipt fields and times varied.
 function writeRevocationOrdering(opts: {
@@ -802,4 +808,49 @@ function writeRevocationNotCompared(): void {
     receipt: { requestedBy: "did:web:example.org" },
     note: "SYNTHETIC test data signed with a throwaway key. Not issued by Prokura. An allow is followed by a revocation that names requestedBy and omits receivedAt and revocationSeq, then an execution with statusAtSubmission. The revocation cannot be ordered against the read, so revocationRead=NOT_COMPARED. NOT_COMPARED is not OK and does not fail the export (docs/nachweis-format.md §3.8). It is not the receipt resolver's NOT_CHECKED (§8.4).",
   });
+}
+
+// Same windows as synthetic-rotation.json, with records at the two instants §4
+// is most precise about: createdAt equals the retired key's validFrom, and
+// createdAt equals that key's validUntil (the active key's validFrom). The
+// boundary record is signed by the active key, because validUntil is exclusive.
+function writeRotationBoundary(): void {
+  const oldKey = newKey();
+  const curKey = newKey();
+  const intent = { amount: "9.00", currency: "EUR", payee: { type: "domain", value: "example.org" }, purpose: "software", rail: "mollie" };
+  const base = { mandateId: "M1", agentId: "did:key:example-agent", principalId: "did:web:example.org", rail: "mollie", amount: "9.00", currency: "EUR", payee: intent.payee };
+  const retiredFrom = "2026-01-01T00:00:00.000Z";
+  const boundary = "2026-02-01T10:00:00.000Z";
+  const plan: Array<[string, string, { privateKey: KeyObject; did: string }]> = [
+    ["K0", retiredFrom, oldKey],
+    ["K1", "2026-02-01T09:00:00.000Z", oldKey],
+    ["KB", boundary, curKey],
+    ["K2", "2026-02-01T11:00:00.000Z", curKey],
+  ];
+  const records: any[] = [];
+  let prev = GENESIS;
+  for (const [id, at, key] of plan) {
+    const r: any = { ...base, id, kind: "check", decision: "allow", reasons: ["OK"], railRef: null, railStatus: null, refId: null, stepUp: null, gateState: { now: at }, intent, intentHash: intentHash(intent), prevHash: prev, createdAt: at };
+    r.hash = recordHash(r);
+    r.signature = signHash(r.hash, key.privateKey);
+    prev = r.hash;
+    records.push(r);
+  }
+  const body = {
+    format: "nachweis/v1",
+    exportedAt: "2026-02-01T12:00:00.000Z",
+    subject: "K0",
+    records,
+    server: curKey.did,
+    serverKeys: [
+      { id: oldKey.did, validFrom: retiredFrom, validUntil: boundary },
+      { id: curKey.did, validFrom: boundary, validUntil: null },
+    ],
+  };
+  writeFileSync(
+    "../../fixtures/synthetic-rotation-boundary.json",
+    // No "note" field here: the export proof covers every top-level field.
+    JSON.stringify({ ...body, proof: { type: "Ed25519Canonical", verificationMethod: curKey.did, signature: signJcs(body, curKey.privateKey) } }, null, 2) + "\n",
+  );
+  console.log("wrote rotation-boundary vector", curKey.did);
 }

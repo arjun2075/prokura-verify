@@ -19,7 +19,7 @@ Each JSON file here is a `nachweis/v1` receipt-resolution case:
 request. A fixture added here without an expectation, or an expectation only
 one verifier meets, fails the run.
 
-All six exports are variants of `fixtures/nachweis-demo-allow.json`, so each
+All eight exports are variants of `fixtures/nachweis-demo-allow.json`, so each
 one is reviewable against the committed original:
 
 | File | Change from the allow export | Expected |
@@ -29,6 +29,8 @@ one is reviewable against the committed original:
 | `swapped-payee.json` | execution `payee.value` edited, hash unchanged | `HASH_MISMATCH`, `PAYEE_DRIFT` |
 | `unknown-id.json` | receipt id names no record | `RECORD_NOT_FOUND` |
 | `tampered-decision.json` | decision reached through `refId` edited in place | `REF_HASH_MISMATCH` |
+| `execution-intent-null.json` | execution `intent` set to `null` and re-hashed; `receipt_id` is the new hash | `ok: true`, no codes |
+| `ref-not-decision.json` | execution copied to a second record with a fresh `id`, the named execution's `refId` pointed at the copy, re-hashed; `receipt_id` is the new hash | `UNEXPECTED_REF_KIND` |
 | `proof-absent.json` | top-level `proof` removed; the credential's own proof is left in place | resolution: `ok: true`, no codes. `verify`: `exportProof: "ABSENT"`, one warning, `ok: false` |
 
 `proof-absent.json` pins the export-proof gap. `resolve_receipt` only recomputes

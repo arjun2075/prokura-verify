@@ -1,0 +1,34 @@
+{
+  "name": "@prokura/guard",
+  "version": "0.1.0",
+  "description": "Zero-signup local MCP spending guardrail. Wraps any stdio MCP server, enforces a deterministic mandate, and writes an offline-verifiable Nachweis.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "prokura-guard": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "start": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "canonicalize": "^2.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

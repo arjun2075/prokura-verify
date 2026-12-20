@@ -11,3 +11,9 @@ Both scripts run the same flow against our public demo at `https://prokura.netwo
 
 - TypeScript: `cd typescript && npm install && npm run demo` (uses `@modelcontextprotocol/sdk`)
 - Python: `cd python && pip install -r requirements.txt && python demo.py` (uses the `mcp` SDK, Python 3.10+)
+
+Local mandate wrappers (offline, no vendor API keys). Independent examples, not official integrations:
+
+- [`openai-agents-sdk/`](openai-agents-sdk/): tool input guardrail before a refund
+- [`stripe-agent-toolkit/`](stripe-agent-toolkit/): short wrapper around a Stripe/PayPal-style refund tool
+- [`vercel-ai-sdk/`](vercel-ai-sdk/): `wrapWithProkura(tool, mandate)` for AI SDK `tool()` calls
